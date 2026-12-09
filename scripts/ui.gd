@@ -1,0 +1,121 @@
+extends Control
+## 시작 / 일시정지 / 성공 / 실패 패널. 버튼(또는 Enter·Space) → primary_pressed(action).
+
+signal primary_pressed(action: String)
+
+const BG := Color(1.0, 0.97, 0.88)
+const ACCENT := Color(1.0, 0.62, 0.2)
+const TEXT := Color(0.3, 0.22, 0.15)
+
+var action := ""
+
+var _dim: ColorRect
+var _panel: PanelContainer
+var _title: Label
+var _body: Label
+var _button: Button
+var _hint: Label
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_dim = ColorRect.new()
+	_dim.color = Color(0.1, 0.08, 0.05, 0.35)
+	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+
+	_panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = BG
+	sb.set_corner_radius_all(24)
+	sb.set_content_margin_all(36)
+	sb.border_color = ACCENT
+	sb.set_border_width_all(4)
+	sb.shadow_color = Color(0, 0, 0, 0.25)
+	sb.shadow_size = 12
+	_panel.add_theme_stylebox_override("panel", sb)
+	_panel.custom_minimum_size = Vector2(520, 0)
+	center.add_child(_panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	_panel.add_child(box)
+
+	_title = _label(46, ACCENT.darkened(0.2))
+	box.add_child(_title)
+	_body = _label(22, TEXT)
+	box.add_child(_body)
+
+	_button = Button.new()
+	_button.custom_minimum_size = Vector2(240, 60)
+	_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_button.add_theme_font_size_override("font_size", 26)
+	_button.add_theme_color_override("font_color", Color.WHITE)
+	_button.add_theme_color_override("font_hover_color", Color.WHITE)
+	_button.add_theme_color_override("font_focus_color", Color.WHITE)
+	_button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var b := StyleBoxFlat.new()
+		b.bg_color = ACCENT if state == "normal" or state == "focus" else (ACCENT.lightened(0.15) if state == "hover" else ACCENT.darkened(0.15))
+		b.set_corner_radius_all(30)
+		b.set_content_margin_all(12)
+		_button.add_theme_stylebox_override(state, b)
+	_button.pressed.connect(func() -> void: primary_pressed.emit(action))
+	box.add_child(_button)
+
+	_hint = _label(16, TEXT.lightened(0.35))
+	box.add_child(_hint)
+	hide_panel()
+
+
+func show_start() -> void:
+	_show("start", "아빠의 등원 작전",
+		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차도로는 절대 나가면 안 돼요\n\nA/D 레인 이동 · W/S 속도\nC 시점 바꾸기 · ESC 일시정지",
+		"시작하기", "Enter / Space")
+
+
+func show_pause() -> void:
+	_show("resume", "일시정지", "잠깐 쉬어 갈까요?", "계속하기", "ESC")
+
+
+func show_success(score: int, safety: int, max_safety: int, seconds: float) -> void:
+	_show("restart", "다솔어린이집 도착!",
+		"딸이 무사히 등원했어요\n\n점수 %d\n남은 안전 %d/%d\n걸린 시간 %.1f초" % [score, safety, max_safety, seconds],
+		"다시 하기", "Enter / R")
+
+
+func show_fail(reason: String, score: int) -> void:
+	_show("restart", "앗, 실패!", "%s\n\n점수 %d" % [reason, score], "다시 도전하기", "Enter / R")
+
+
+func hide_panel() -> void:
+	visible = false
+	action = ""
+
+
+func _show(p_action: String, title: String, body: String, button: String, hint: String) -> void:
+	action = p_action
+	_title.text = title
+	_body.text = body
+	_button.text = button
+	_hint.text = hint
+	visible = true
+	_button.grab_focus()
+	# 살짝 튀어나오는 등장 연출
+	_panel.pivot_offset = _panel.size / 2.0
+	_panel.scale = Vector2(0.85, 0.85)
+	create_tween().tween_property(_panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _label(size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l

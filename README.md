@@ -1,0 +1,134 @@
+# 아빠의 등원 작전 (Dad's Stroller Adventure)
+
+아빠가 딸을 유모차에 태우고 인도를 따라 어린이집까지 가는 Low Poly 3D 캐주얼 러너 게임.
+Godot 4 + GDScript. 명세: [docs/spec.md](docs/spec.md)
+
+**▶ 웹에서 플레이: https://namuten.github.io/dads-stroller-adventure/**
+
+## 실행 방법
+
+```bash
+# 게임 실행 (창 모드)
+godot --path stroller_game
+# 또는 에디터로 열기
+godot --editor --path stroller_game
+```
+
+## 조작
+
+| 키 | 동작 |
+|---|---|
+| A / ← | 왼쪽 레인 |
+| D / → | 오른쪽 레인 (차도 쪽 끝 레인에서 한 번 더 누르면 차도 진입 → 실패) |
+| W / ↑ | 속도 증가 (누르고 있는 동안) |
+| S / ↓ | 속도 감소 |
+| C | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
+| ESC | 일시정지 / 계속 |
+| R | 실패·도착 후 다시 하기 |
+| Enter / Space | 화면의 버튼 누르기 (시작하기 · 계속하기 · 다시 하기) |
+
+## 테스트
+
+```bash
+cd stroller_game
+# 단위 테스트
+godot --headless --path . -s tests/test_lane_logic.gd        # → ALL PASS
+godot --headless --path . -s tests/test_obstacle_plan.gd     # → ALL PASS (50개 시드 회피 가능성)
+
+# 자동 입력 시나리오 (로그의 STATE 줄 확인). --autostart = 시작 화면 건너뛰기
+godot --headless --path . -- --autostart --auto-right-at=0.5,1.0 --quit-at=3   # → STATE: FAILED reason=road
+godot --headless --path . -- --autostart --auto-right-at=0.5 --quit-at=3       # → 실패 없음
+godot --headless --path . -- --autostart --autopilot --quit-at=77              # → FINISHED, safety=3 (전 코스 회피 가능)
+godot --headless --path . -- --autostart --autopilot --speed=14 --quit-at=46   # → 최고 속도에서도 완주
+
+# 실제 입력 이벤트 주입: 시작 → 일시정지 → 계속 → 차도 진입 실패 → R 재시작(시작 화면 생략)
+godot --headless --path . -- "--press-at=1.0:ui_accept,2.0:pause,2.6:pause,3.0:move_right,3.4:move_right,5.0:restart" --quit-at=8
+
+# 스크린샷 (창 모드에서만)
+godot --path . -- --screenshot=/tmp/shot.png --shot-at=2 --quit-at=3
+```
+
+참고: headless 종료 시 `ObjectDB instances were leaked` 경고가 나올 수 있다. 더미 오디오 드라이버에서 재생 중이던 소리 때문이며, 창 모드(실제 오디오)에서는 나오지 않는다.
+
+## Blender 에셋 다시 만들기
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_assets.py -- assets/models
+godot --headless --path . --import   # GLB 재임포트
+```
+`assets/models/*.glb`가 없어도 게임은 기본 도형 모델로 실행된다.
+
+모델 확인용 카메라: `godot --path . -- --autostart --cam-offset=1.0,1.5,-3.0` (플레이어를 앞에서 바라봄)
+
+## 웹 배포 (GitHub Pages)
+
+```bash
+godot --headless --path . --export-release "Web" web/index.html   # web/ 갱신
+git add web && git commit -m "chore(web): update build" && git push
+```
+`master`에 `web/`이 바뀐 채로 push하면 `.github/workflows/pages.yml`이 자동 배포한다.
+웹은 Compatibility 렌더러로 돌아가서 조명을 따로 보정했다(`world.gd`의 `COMPAT_*`). 데스크톱보다 색이 조금 연하게 보인다.
+한글 글꼴: [Jua](https://fonts.google.com/specimen/Jua) (SIL OFL 1.1, `assets/fonts/OFL.txt`) — 웹에는 시스템 한글 글꼴이 없어서 포함.
+내보내기 템플릿(4.7.2) 필요: 에디터 → 편집기 → 내보내기 템플릿 관리.
+
+## 사운드 다시 만들기
+
+```bash
+python3 tools/gen_sounds.py   # assets/sounds/*.wav 재생성 (표준 라이브러리만 사용)
+```
+
+## 구조
+
+```
+scenes/main.tscn            루트 씬 (World / Player / Camera / HUD)
+scripts/main.gd             게임 상태(진행·일시정지·실패·도착), HUD, 디버그 인자
+scripts/world.gd            코스 생성: 건물벽 | 인도 | 연석 | 차도, 차도 충돌 영역(RoadZone)
+scripts/player.gd           레인 이동, 전진, 속도 조절
+scripts/lane_logic.gd       레인/속도 계산 순수 함수
+scripts/placeholder_model.gd  아빠·유모차·딸 모델 (GLB 우선, 없으면 기본 도형) + 애니메이션 속도
+scripts/camera_follow.gd    추적 카메라 (C 키 시점 프리셋, 보조 카메라 공용)
+scripts/split_view.gd       3분할 화면: 왼쪽 메인 | 오른쪽 위 "앞에서" | 오른쪽 아래 "차도에서"
+scripts/obstacle_plan.gd    장애물 줄 계획 (한 줄 최대 2레인, 줄 간격 12~22m → 항상 회피 가능)
+scripts/obstacle_spawner.gd 계획대로 장애물 배치 + 은행나무
+scripts/obstacle.gd         화분 / 공사 표지판 / 보행자 / 바닥 은행 열매
+scripts/falling_fruit.gd    낙하 은행 열매 (그림자 경고 → 낙하 → 10초간 바닥에 남음)
+scripts/car_system.gd       차도 자동차 (충돌체 없음, 차선 고정)
+scripts/mesh_util.gd        임시 모델 헬퍼
+scripts/kindergarten.gd     코스 끝 어린이집 + 도착 색종이
+scripts/ui.gd               시작 / 일시정지 / 성공 / 실패 패널
+scripts/audio.gd            효과음·배경음 재생
+scripts/fx.gd               파티클 (충돌 파편, 색종이)
+scripts/model_loader.gd     Blender GLB 로더 (없으면 null → 기본 도형으로 대체)
+tools/gen_sounds.py         효과음·배경음 WAV 합성
+tools/blender/build_assets.py  Low Poly 에셋 생성 → GLB
+web/                        웹 빌드 결과물 (GitHub Pages 배포 대상)
+.github/workflows/pages.yml GitHub Pages 배포
+assets/fonts/               한글 글꼴 Jua (OFL)
+assets/sounds/              합성된 WAV
+assets/models/              Dad / Stroller / Daughter / GinkgoTree / GinkgoFruit / Kindergarten .glb
+tests/                      headless 단위 테스트
+```
+
+맵 단면 (진행 방향 기준): `건물벽 x=-4.5 | 인도 레인 x=-3, -1.5, 0 | 연석 x=1.6~2.0 | 차도 x=2~10`.
+차도는 Area3D(layer 2)가 플레이어(layer 1)만 감지하며, 닿는 즉시 실패한다.
+
+## 화면 구성
+
+```
+┌──────────────────────────┬─────────────┐
+│                          │  앞에서     │
+│   메인 (C로 시점 변경)    ├─────────────┤
+│                          │  차도에서   │
+└──────────────────────────┴─────────────┘
+```
+메인은 화면 가로 2/3. 차도 카메라는 두 차선 사이(x=6)에 있어 차가 카메라와 유모차 사이로 지나간다.
+3D 소리는 메인 카메라 기준으로 들린다.
+
+## 진행 상황
+
+- [x] **Stage 1 기본 게임** (2026-12-09): 프로젝트, 인도·연석·차도 환경, 임시 모델, 3레인 이동, 차도 진입 실패(B안), 속도 조절, 카메라 추적, 일시정지, 도착 지점(600m, 기본 속도 75초)
+- [x] **Stage 2 장애물** (2026-12-09): 은행나무(양쪽), 낙하·바닥 은행 열매, 보행자, 화분, 공사 표지판, 차도 자동차, 충돌(1초 무적·흔들림), 안전 점수 3, 점수(1m당 10점, 충돌 -200)
+- [x] **Stage 3 게임 완성** (2026-12-09): 어린이집(다솔어린이집), 시작·일시정지·성공·실패 화면, 재시작 시 시작 화면 생략, 배경음악·자동차 엔진음(3D)·충돌·열매·경적·성공·실패·클릭 효과음, 충돌 파편·카메라 흔들림·도착 색종이
+- [x] **Stage 4 Blender 연동** (2026-12-09): Blender 스크립트로 Low Poly 에셋 6종 생성·GLB 적용, 애니메이션(아빠 걷기 · 바퀴 회전 · 딸 손 흔들기, 이동 속도에 맞춰 재생), GLB 없을 때 기본 도형 대체, 어린이집 이름 "다솔어린이집"
+- [x] **추가** (2026-12-09): C 키 시점 전환(4종, 부드러운 전환), 3분할 화면(메인 / 앞에서 / 차도에서)
+- [x] **웹 배포** (2026-12-09): GitHub Pages(namuten/dads-stroller-adventure), 한글 글꼴 포함, 웹 렌더러 조명 보정

@@ -1,0 +1,91 @@
+extends CanvasLayer
+## 3분할 화면: 왼쪽(2/3) 메인 카메라 | 오른쪽 위 "앞에서" | 오른쪽 아래 "차도에서".
+## 세 SubViewport 모두 같은 3D 월드를 렌더링한다. HUD/UI(CanvasLayer 1)는 그 위에 그려진다.
+
+const CameraFollow = preload("res://scripts/camera_follow.gd")
+
+const MAIN_RATIO := 2.0 / 3.0  # 메인 화면이 차지하는 가로 비율
+const GAP := 4
+## 앞에서: 플레이어 앞 4.5m, 약간 오른쪽 위에서 아빠·유모차를 바라봄
+const FRONT_OFFSET := Vector3(1.0, 1.6, -4.5)
+## 차도에서: 두 차선 사이(x=6, 차가 지나가지 않는 곳)에서 인도를 바라봄
+const ROAD_OFFSET := Vector3(6.0, 1.4, -0.5)
+
+var front_cam: Camera3D
+var road_cam: Camera3D
+
+
+func setup(main_cam: Camera3D, target: Node3D) -> void:
+	layer = -1
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.15, 0.12, 0.1)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+
+	var row := HBoxContainer.new()
+	row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	row.add_theme_constant_override("separation", GAP)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(row)
+
+	var main_vp := _viewport_box(row, MAIN_RATIO / (1.0 - MAIN_RATIO), "", true)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_stretch_ratio = 1.0
+	column.add_theme_constant_override("separation", GAP)
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(column)
+	var front_vp := _viewport_box(column, 1.0, "앞에서", false)
+	var road_vp := _viewport_box(column, 1.0, "차도에서", false)
+
+	main_cam.reparent(main_vp)
+	main_cam.current = true
+	front_cam = _make_cam(front_vp, target, FRONT_OFFSET, false, 55.0)
+	road_cam = _make_cam(road_vp, target, ROAD_OFFSET, true, 38.0)  # 멀리 있으니 좁은 화각으로 당겨 봄
+
+
+func _viewport_box(parent: Control, ratio: float, caption: String, listener: bool) -> SubViewport:
+	var box := Control.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.size_flags_stretch_ratio = ratio
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(box)
+
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(container)
+
+	var vp := SubViewport.new()
+	vp.msaa_3d = Viewport.MSAA_2X
+	# 3D 소리는 메인 화면 카메라 기준으로만 듣는다
+	vp.audio_listener_enable_3d = listener
+	container.add_child(vp)
+
+	if caption != "":
+		var label := Label.new()
+		label.text = caption
+		label.position = Vector2(12, 8)
+		label.add_theme_font_size_override("font_size", 18)
+		label.add_theme_color_override("font_color", Color.WHITE)
+		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+		label.add_theme_constant_override("outline_size", 5)
+		box.add_child(label)
+	return vp
+
+
+func _make_cam(vp: SubViewport, target: Node3D, cam_offset: Vector3, fixed_x: bool, fov_deg: float) -> Camera3D:
+	var cam := CameraFollow.new()
+	cam.target_path = target.get_path()
+	cam.offset = cam_offset
+	cam.look_at_player = true
+	cam.absolute_x = fixed_x
+	cam.fov = fov_deg
+	cam.process_mode = Node.PROCESS_MODE_PAUSABLE
+	vp.add_child(cam)
+	cam.current = true
+	return cam
