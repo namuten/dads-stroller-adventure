@@ -283,6 +283,7 @@ func _make_car(color: Color) -> Dictionary:
 	for x in [-0.7, 0.7]:
 		M.add(body, M.box(Vector3(0.3, 0.15, 0.05)), Vector3(x, 0.7, 2.01), Color(1, 0.2, 0.2))
 		M.add(body, M.box(Vector3(0.3, 0.15, 0.05)), Vector3(x, 0.7, -2.01), Color(1, 1, 0.8))
+	M.merge(body)  # 몸체 부품을 한 메시로 (draw call 줄이기). 바퀴는 따로 돈다
 	var wheels: Array = []
 	for p in [Vector3(-0.9, WHEEL_R, -1.3), Vector3(0.9, WHEEL_R, -1.3), Vector3(-0.9, WHEEL_R, 1.3), Vector3(0.9, WHEEL_R, 1.3)]:
 		var w := M.add(root, M.cyl(WHEEL_R, WHEEL_R, 0.25, 10), p, Color(0.15, 0.15, 0.18))
