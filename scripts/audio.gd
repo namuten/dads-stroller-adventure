@@ -13,12 +13,15 @@ const BGM := preload("res://assets/sounds/bgm.wav")
 const ENGINE := preload("res://assets/sounds/engine.wav")
 
 const BGM_VOLUME_DB := -14.0
+## 소리 전체(배경음·효과음·차 엔진음) 잠시 끔 — 음악·효과음은 나중에 새로 넣을 예정. 다시 켜려면 true.
+const SOUND_ENABLED := false
 
 var _bgm: AudioStreamPlayer
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), not SOUND_ENABLED)
 	_bgm = AudioStreamPlayer.new()
 	_bgm.stream = make_loop(BGM)
 	_bgm.volume_db = BGM_VOLUME_DB
