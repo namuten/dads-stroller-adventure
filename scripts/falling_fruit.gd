@@ -28,9 +28,10 @@ var _shadow_mat: StandardMaterial3D
 var _pile := Node3D.new()
 
 
-func setup(pos: Vector3, p_player: Node3D) -> void:
+## distance: 출발점부터 길을 따라 잰 거리 (생략하면 직선 코스의 −z)
+func setup(pos: Vector3, p_player: Node3D, distance := -1.0) -> void:
 	position = pos
-	_distance = -pos.z
+	_distance = distance if distance >= 0.0 else -pos.z
 	player = p_player
 
 

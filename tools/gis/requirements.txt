@@ -1,0 +1,7 @@
+osmnx>=2.0
+geopandas
+shapely>=2.0
+pyproj
+matplotlib
+pytest
+scikit-learn

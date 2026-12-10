@@ -413,11 +413,53 @@ def build_kindergarten():
     export("Kindergarten.glb")
 
 
+def build_traffic_light():
+    """보행 신호등. 노드 Red/Green = 램프(Godot에서 색 토글), 원점 = 기둥 바닥, 앞 = +Y(Godot −Z)."""
+    reset("TrafficLight")
+    pole = mat("Pole", (0.35, 0.37, 0.40), 0.6)
+    housing = mat("Housing", (0.12, 0.12, 0.13), 0.7)
+    red = mat("LampRed", (0.25, 0.05, 0.05), 0.4)
+    green = mat("LampGreen", (0.05, 0.22, 0.10), 0.4)
+    root = empty("TrafficLight", (0, 0, 0))
+    cyl("Pole", 0.06, 0.06, 3.0, (0, 0, 1.5), pole, root, 8)
+    box("Box", (0.38, 0.22, 0.85), (0, 0.08, 2.55), housing, root)
+    cyl("Red", 0.12, 0.12, 0.04, (0, 0.2, 2.75), red, root, 12, rot=(90, 0, 0))
+    cyl("Green", 0.12, 0.12, 0.04, (0, 0.2, 2.35), green, root, 12, rot=(90, 0, 0))
+    export("TrafficLight.glb")
+
+
+def build_street_lamp():
+    reset("StreetLamp")
+    pole = mat("Pole", (0.35, 0.37, 0.40), 0.6)
+    lamp = mat("LampHead", (0.95, 0.93, 0.80), 0.3)
+    root = empty("StreetLamp", (0, 0, 0))
+    cyl("Pole", 0.08, 0.05, 6.0, (0, 0, 3.0), pole, root, 8)
+    rod("Arm", (0, 0, 5.8), (0, 1.1, 6.0), 0.04, pole, root)
+    box("Head", (0.25, 0.5, 0.12), (0, 1.25, 5.95), lamp, root)
+    export("StreetLamp.glb")
+
+
+def build_street_tree():
+    reset("StreetTree")
+    bark = mat("Bark", (0.40, 0.30, 0.22))
+    leaves = [mat("Leaf_G1", (0.30, 0.52, 0.22)), mat("Leaf_G2", (0.36, 0.58, 0.26))]
+    root = empty("StreetTree", (0, 0, 0))
+    cyl("Trunk", 0.15, 0.10, 2.6, (0, 0, 1.3), bark, root, 6)
+    for i, (p, r) in enumerate([((0, 0, 3.2), 1.1), ((0.5, 0.2, 3.0), 0.7), ((-0.4, -0.3, 3.4), 0.7)]):
+        ico(f"Leaves_{i}", r, p, leaves[i % 2], root, 1, jitter=0.15, seed=10 + i)
+    export("StreetTree.glb")
+
+
+BUILDERS = {
+    "Dad": lambda: build_dad(), "Stroller": lambda: build_stroller(), "Daughter": lambda: build_daughter(),
+    "GinkgoTree": lambda: build_tree(), "GinkgoFruit": lambda: build_fruit(),
+    "Kindergarten": lambda: build_kindergarten(), "TrafficLight": lambda: build_traffic_light(),
+    "StreetLamp": lambda: build_street_lamp(), "StreetTree": lambda: build_street_tree(),
+}
+
 if __name__ == "__main__":
-    build_dad()
-    build_stroller()
-    build_daughter()
-    build_tree()
-    build_fruit()
-    build_kindergarten()
+    # -- OUT_DIR [이름 ...]: 이름을 주면 그 에셋만 만든다
+    names = sys.argv[sys.argv.index("--") + 2:] if "--" in sys.argv else []
+    for name in names or list(BUILDERS):
+        BUILDERS[name]()
     print("ALL ASSETS DONE")

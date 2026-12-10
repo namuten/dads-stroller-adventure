@@ -1,6 +1,7 @@
 extends Node3D
 ## 고정 코스 생성: 건물벽 | 인도(보도블록) | 연석 | 차도(아스팔트, 차선) | 건너편 인도/건물
-## 차도는 Area3D(road_zone)로 플레이어 레이어만 감지 → player_entered_road.
+## 차도는 Area3D(road_zone)로 플레이어 레이어만 감지 → player_entered_road (직선 대체에서만).
+## course.is_map이면 위 대신 실제 지도 청크(assets/models/map/*.glb)와 소품을 불러온다.
 
 signal player_entered_road
 
@@ -28,6 +29,14 @@ const COMPAT_SUN_ENERGY := 0.15
 const COMPAT_AMBIENT_ENERGY := 0.8
 const COMPAT_EXPOSURE := 0.9
 
+const Course = preload("res://scripts/course.gd")
+const Props = preload("res://scripts/props.gd")
+const MAP_DIR := "res://assets/models/map/"
+const MAP_VISIBILITY := 200.0
+
+## main이 주입 (없으면 직선)
+var course = null
+
 var _rng := RandomNumberGenerator.new()
 var _total_len := COURSE_LENGTH + MARGIN * 2.0
 var _center_z := -COURSE_LENGTH / 2.0
@@ -36,6 +45,60 @@ var _center_z := -COURSE_LENGTH / 2.0
 func _ready() -> void:
 	_rng.seed = 20261209
 	_build_environment()
+	# main이 course를 넣은 뒤(같은 프레임, _ready 이후)에 길을 만든다
+	_build_course_world.call_deferred()
+
+
+func _build_course_world() -> void:
+	if course != null and course.is_map:
+		_build_map()
+		return
+	_build_straight()
+
+
+func _build_map() -> void:
+	# 지도 밖 먼 바닥 (안개 속으로 사라짐)
+	_plane(Vector2(2000, 2000), Vector3(0, -0.05, 0), _flat(Color(0.66, 0.66, 0.62)))
+	var paving := _paving_material()
+	paving.uv1_triplanar = true
+	paving.uv1_world_triplanar = true
+	paving.uv1_scale = Vector3(2, 2, 2)  # 타일 0.5m
+	var asphalt := _asphalt_material()
+	asphalt.uv1_triplanar = true
+	asphalt.uv1_world_triplanar = true
+	asphalt.uv1_scale = Vector3(0.25, 0.25, 0.25)
+	var override := {"Paving": paving, "Asphalt": asphalt}
+	var n := 0
+	for f in _map_files():
+		var scene := load(MAP_DIR + f) as PackedScene
+		if scene == null:
+			continue
+		var chunk := scene.instantiate() as Node3D
+		add_child(chunk)
+		n += 1
+		for mi in chunk.find_children("*", "MeshInstance3D", true, false):
+			mi.visibility_range_end = MAP_VISIBILITY
+			var mesh: Mesh = mi.mesh
+			for i in mesh.get_surface_count():
+				var m := mesh.surface_get_material(i)
+				if m and override.has(m.resource_name):
+					mi.set_surface_override_material(i, override[m.resource_name])
+	var props := Props.place(self, Props.load_props(), ["lamp", "tree"])
+	print("MAP: chunks=%d props=%d" % [n, props.size()])
+
+
+func _map_files() -> Array:
+	var out: Array = []
+	# 내보낸 게임에선 .glb 대신 .import/.remap만 남으므로 ResourceLoader 목록을 쓴다
+	for f in ResourceLoader.list_directory(MAP_DIR):
+		var name: String = f.trim_suffix(".import").trim_suffix(".remap")
+		if name.ends_with(".glb") and not name in out:
+			out.append(name)
+	out.sort()
+	return out
+
+
+func _build_straight() -> void:
 	_build_ground()
 	_build_sidewalks()
 	_build_curb()

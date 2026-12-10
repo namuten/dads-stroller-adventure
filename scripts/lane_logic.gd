@@ -24,3 +24,36 @@ static func lane_to_x(lane: int) -> float:
 
 static func clamp_speed(v: float) -> float:
 	return clampf(v, MIN_SPEED, MAX_SPEED)
+
+## 정지 후 다시 출발할 때 가속도 (m/s²)
+const ACCELERATION := 6.0
+
+
+## 경로 단면의 레인 오프셋. lanes_to가 있으면 from→to 구간에서 s로 선형 보간한다.
+static func lane_offset(cross: Dictionary, lane: int, s := -1.0) -> float:
+	var lanes: Array = cross.lanes
+	var i := clampi(lane, 0, lanes.size() - 1)
+	var o: float = lanes[i]
+	if s >= 0.0 and cross.has("lanes_to") and cross.lanes_to != null:
+		var span: float = cross.to - cross.from
+		var t := clampf((s - cross.from) / span, 0.0, 1.0) if span > 0.0 else 1.0
+		o = lerpf(o, cross.lanes_to[i], t)
+	return o
+
+
+## 키 방향(+1 = 실제 오른쪽)을 레인 인덱스 방향으로. 오프셋이 줄어드는 단면이면 뒤집는다.
+static func index_dir(cross: Dictionary, dir: int) -> int:
+	var lanes: Array = cross.lanes
+	return dir if lanes[lanes.size() - 1] >= lanes[0] else -dir
+
+
+## allow_stop(횡단보도 앞)이면 0까지 감속 가능. 아니면 최저 속도 아래에서는 ACCELERATION으로 부드럽게 올라온다.
+static func next_speed(v: float, accel: float, dt: float, allow_stop: bool) -> float:
+	var v2 := v + accel * dt
+	if allow_stop:
+		return clampf(v2, 0.0, MAX_SPEED)
+	if v < MIN_SPEED:
+		if v2 >= MIN_SPEED:
+			return minf(v2, MAX_SPEED)
+		return minf(maxf(v2, v + ACCELERATION * dt), MIN_SPEED)
+	return clampf(v2, MIN_SPEED, MAX_SPEED)

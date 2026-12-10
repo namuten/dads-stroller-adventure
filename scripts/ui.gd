@@ -13,6 +13,10 @@ var _dim: ColorRect
 var _panel: PanelContainer
 var _title: Label
 var _body: Label
+var _credit: Label
+## 실제 지도 코스면 시작·도착 패널에 OSM 출처를 표시 (main이 설정)
+var map_credit := false
+const CREDIT := "Map data © OpenStreetMap contributors"
 var _button: Button
 var _hint: Label
 
@@ -71,12 +75,15 @@ func _ready() -> void:
 
 	_hint = _label(16, TEXT.lightened(0.35))
 	box.add_child(_hint)
+	_credit = _label(13, TEXT.lightened(0.45))
+	_credit.text = CREDIT
+	box.add_child(_credit)
 	hide_panel()
 
 
 func show_start() -> void:
 	_show("start", "아빠의 등원 작전",
-		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차도로는 절대 나가면 안 돼요\n\nA/D 레인 이동 / W/S 속도\nC 시점 바꾸기 / ESC 일시정지",
+		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차와 부딪히면 안 돼요\n횡단보도는 초록불에 건너요\n\nA/D 레인 이동 / W/S 속도\nC 시점 바꾸기 / ESC 일시정지",
 		"시작하기", "Enter / Space")
 
 
@@ -105,6 +112,7 @@ func _show(p_action: String, title: String, body: String, button: String, hint: 
 	_body.text = body
 	_button.text = button
 	_hint.text = hint
+	_credit.visible = map_credit and p_action in ["start", "restart"]
 	visible = true
 	_button.grab_focus()
 	# 살짝 튀어나오는 등장 연출

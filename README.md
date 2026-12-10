@@ -1,6 +1,7 @@
 # 아빠의 등원 작전 (Dad's Stroller Adventure)
 
 아빠가 딸을 유모차에 태우고 인도를 따라 어린이집까지 가는 Low Poly 3D 캐주얼 러너 게임.
+배경은 실제 등원길(서울포이초등학교 앞 은행나무 길 → 다솔어린이집)을 OpenStreetMap 데이터로 만든 지도다.
 Godot 4 + GDScript. 명세: [docs/spec.md](docs/spec.md)
 
 **▶ 웹에서 플레이: https://namuten.github.io/dads-stroller-adventure/**
@@ -19,13 +20,20 @@ godot --editor --path stroller_game
 | 키 | 동작 |
 |---|---|
 | A / ← | 왼쪽 레인 |
-| D / → | 오른쪽 레인 (차도 쪽 끝 레인에서 한 번 더 누르면 차도 진입 → 실패) |
+| D / → | 오른쪽 레인 (차도에 들어가도 되지만 차와 부딪히면 실패) |
 | W / ↑ | 속도 증가 (누르고 있는 동안) |
-| S / ↓ | 속도 감소 |
+| S / ↓ | 속도 감소 (횡단보도 앞 20m 안에서는 멈출 수 있음 — 빨간불이면 멈추고 초록불에 건너기) |
 | C | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
 | ESC | 일시정지 / 계속 |
 | R | 실패·도착 후 다시 하기 |
 | Enter / Space | 화면의 버튼 누르기 (시작하기 · 계속하기 · 다시 하기) |
+
+## 규칙
+
+- 실제 길 모양을 따라 걷는다(직선 아님). 장애물은 학교 앞 은행나무 길에만 있다.
+- 차도에 들어가도 되지만 차와 부딪히면 실패. 골목은 인도가 없어 차가 가운데로 지나간다.
+- 신호 있는 횡단보도 3곳: 빨간불 8초 / 초록불 6초. 빨간불엔 차가 지나가고, 초록불엔 차가 정지선에서 멈춘다.
+- `--no-map`이면 예전 직선 코스로 실행한다.
 
 ## 테스트
 
@@ -34,15 +42,15 @@ cd stroller_game
 # 단위 테스트
 godot --headless --path . -s tests/test_lane_logic.gd        # → ALL PASS
 godot --headless --path . -s tests/test_obstacle_plan.gd     # → ALL PASS (50개 시드 회피 가능성)
+godot --headless --path . -s tests/test_course.gd            # → ALL PASS (경로 모델·직선 대체)
+tools/gis/.venv/bin/python -m pytest tools/gis/tests -q      # → 지도 데이터 처리 테스트
 
 # 자동 입력 시나리오 (로그의 STATE 줄 확인). --autostart = 시작 화면 건너뛰기
-godot --headless --path . -- --autostart --auto-right-at=0.5,1.0 --quit-at=3   # → STATE: FAILED reason=road
-godot --headless --path . -- --autostart --auto-right-at=0.5 --quit-at=3       # → 실패 없음
-godot --headless --path . -- --autostart --autopilot --quit-at=77              # → FINISHED, safety=3 (전 코스 회피 가능)
-godot --headless --path . -- --autostart --autopilot --speed=14 --quit-at=46   # → 최고 속도에서도 완주
-
-# 실제 입력 이벤트 주입: 시작 → 일시정지 → 계속 → 차도 진입 실패 → R 재시작(시작 화면 생략)
-godot --headless --path . -- "--press-at=1.0:ui_accept,2.0:pause,2.6:pause,3.0:move_right,3.4:move_right,5.0:restart" --quit-at=8
+godot --headless --path . -- --autostart --autopilot --quit-at=120           # 지도: 신호 지키며 완주 → FINISHED
+godot --headless --path . -- --no-map --autostart --autopilot --speed=14 --quit-at=50   # 직선: → FINISHED
+godot --headless --path . -- --no-map --autostart --auto-right-at=0.5,1.0,1.5 --quit-at=25   # 차선 위 → FAILED reason=car
+godot --headless --path . -- --autostart --speed=14 --quit-at=40              # 빨간불에 그대로 건넘 → FAILED reason=car
+godot --headless --path . -- --autostart --hold=speed_down:18.4-23.4,speed_up:23.5-25 --quit-at=28   # 멈췄다 초록불 → CROSS: 2 passed
 
 # 스크린샷 (창 모드에서만)
 godot --path . -- --screenshot=/tmp/shot.png --shot-at=2 --quit-at=3
@@ -50,10 +58,30 @@ godot --path . -- --screenshot=/tmp/shot.png --shot-at=2 --quit-at=3
 
 참고: headless 종료 시 `ObjectDB instances were leaked` 경고가 나올 수 있다. 더미 오디오 드라이버에서 재생 중이던 소리 때문이며, 창 모드(실제 오디오)에서는 나오지 않는다.
 
+## 지도 데이터 다시 만들기
+
+```bash
+cd stroller_game
+uv venv tools/gis/.venv --python 3.12 && uv pip install -p tools/gis/.venv -r tools/gis/requirements.txt
+tools/gis/.venv/bin/python tools/gis/fetch_osm.py      # OSM 받기 (캐시 있으면 재사용, --refresh로 새로)
+tools/gis/.venv/bin/python tools/gis/preview.py        # data/osm/preview.png 확인
+tools/gis/.venv/bin/python tools/gis/build_course.py   # data/course.json
+tools/gis/.venv/bin/python tools/gis/mesh_input.py     # data/osm/mesh_input.json, data/props.json
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map
+godot --headless --path . --import
+```
+
+경로 설정은 `tools/gis/config.json` (출발 교차로, 도착 좌표, 사용자 확인 신호등). 집 주소는 넣지 않는다.
+
+## 크레딧
+
+Map data © OpenStreetMap contributors — https://www.openstreetmap.org/copyright (ODbL 1.0).
+자세한 내용과 게임에서 보완한 값 목록: [docs/map-license.md](docs/map-license.md)
+
 ## Blender 에셋 다시 만들기
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_assets.py -- assets/models
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_assets.py -- assets/models   # 이름을 붙이면 그것만: ... -- assets/models TrafficLight
 godot --headless --path . --import   # GLB 재임포트
 ```
 `assets/models/*.glb`가 없어도 게임은 기본 도형 모델로 실행된다.

@@ -11,12 +11,20 @@ extends Node3D
 ##   --autopilot               장애물 계획을 보고 빈 레인으로 자동 조종 (회피 가능성 검증용)
 ##   --cam-offset=3,1.5,1      카메라 위치 오프셋 변경 (모델 확인용)
 ##   --press-at=1.0:ui_accept,2.0:pause   지정 시각에 실제 입력 이벤트(액션) 주입
+##   --no-map                  실제 지도 대신 예전 직선 코스로
+##   --start-s=210             길 위 이 거리(m)에서 출발 (지도 구간 확인용)
+##   --fps-log                 1초마다 FPS 출력 (웹 성능 확인용)
+##   --hold=speed_down:18.4-23.4,speed_up:23.5-25   지정 구간 동안 액션을 누르고 있기
 ## 디버그 타임라인/시계는 static이라 재시작(씬 다시 불러오기) 후에도 이어진다.
 
 const World = preload("res://scripts/world.gd")
 const Plan = preload("res://scripts/obstacle_plan.gd")
 const Fx = preload("res://scripts/fx.gd")
 const SplitView = preload("res://scripts/split_view.gd")
+const Course = preload("res://scripts/course.gd")
+const Crosswalk = preload("res://scripts/crosswalk.gd")
+const Props = preload("res://scripts/props.gd")
+const COURSE_PATH := "res://data/course.json"
 
 const POINTS_PER_METER := 10
 const HIT_PENALTY := 200
@@ -27,6 +35,8 @@ enum State { READY, PLAYING, PAUSED, FAILED, FINISHED }
 static var _skip_start_screen := false
 
 var state: State = State.READY
+var course
+var crosswalks: Array = []
 var hits := 0
 var play_time := 0.0
 
@@ -52,6 +62,9 @@ var _autopilot_last_move := -1.0
 @onready var views: CanvasLayer = $Views
 
 var _view_label: Label
+var _cw_label: Label
+var _in_ginkgo := false
+var _fps_log := false
 @onready var ui: Control = $HUD/UI
 
 
@@ -59,13 +72,29 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	for n in [world, player, camera, spawner, cars, kindergarten]:
 		n.process_mode = Node.PROCESS_MODE_PAUSABLE
-	player.course_length = World.COURSE_LENGTH
-	world.player_entered_road.connect(_on_player_entered_road)
+	course = Course.straight() if "--no-map" in OS.get_cmdline_user_args() else Course.load_or_straight(COURSE_PATH)
+	print("COURSE: map=%s length=%.1f" % [course.is_map, course.length])
+	for n in [world, player, camera, spawner, cars, kindergarten]:
+		if "course" in n:
+			n.course = course
+	_setup_crosswalks()
+	ui.map_credit = course.is_map
+	_fps_log = "--fps-log" in OS.get_cmdline_user_args() or (OS.has_feature("web") and _fps_log_web())
+	if course.is_map:
+		player.lane = 0  # 출발 골목엔 인도가 없어 건물 쪽 가장자리가 안전
+	player.place()
+	camera.snap()
+	# 차도에 들어가는 것은 허용 (차와 부딪히면 실패 — car_hit)
 	player.reached_end.connect(_on_player_reached_end)
+	player.car_hit.connect(_on_player_car_hit)
+	cars.honk.connect(_on_car_honk)
 	player.hit.connect(_on_player_hit)
 	ui.primary_pressed.connect(_on_ui_pressed)
 	_setup_views()
 	_parse_debug_args()
+	player.place()
+	for cam in [camera, views.front_cam, views.road_cam]:
+		cam.snap()
 
 	player.active = false
 	if _skip_start_screen or "--autostart" in OS.get_cmdline_user_args():
@@ -77,6 +106,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _fps_log and int(_clock + delta) > int(_clock):
+		print("FPS: %d t=%.0f" % [Engine.get_frames_per_second(), _clock + delta])
 	_clock += delta
 	if state == State.PLAYING:
 		play_time += delta
@@ -124,6 +155,42 @@ func _setup_views() -> void:
 	top_label.get_parent().add_child(_view_label)
 
 
+func _setup_crosswalks() -> void:
+	var props := Props.load_props()
+	for i in course.sections().size():
+		var sec: Dictionary = course.sections()[i]
+		if sec.type != "crosswalk":
+			continue
+		var cw := Crosswalk.new()
+		cw.name = "Crosswalk%d" % i
+		add_child(cw)
+		cw.setup(i, sec, course, player, props.filter(func(p): return p.kind == "signal" and int(p.get("crosswalk", -1)) == i))
+		crosswalks.append(cw)
+	cars.crosswalks = crosswalks
+	_cw_label = Label.new()
+	_cw_label.add_theme_font_size_override("font_size", 26)
+	_cw_label.add_theme_color_override("font_color", Color.WHITE)
+	_cw_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+	_cw_label.add_theme_constant_override("outline_size", 7)
+	_cw_label.position = Vector2(20, 56)
+	_cw_label.visible = false
+	top_label.get_parent().add_child(_cw_label)
+
+
+func _crosswalk_hint() -> String:
+	var i: int = course.in_crosswalk_approach(player.s)
+	if i < 0:
+		return ""
+	for cw in crosswalks:
+		if cw.index == i:
+			match cw.light:
+				Crosswalk.Light.RED:
+					return "빨간불! S로 멈추기"
+				Crosswalk.Light.GREEN:
+					return "초록불! 건너요"
+	return "차가 오는지 보고 건너요"
+
+
 func _show_view_name(view_name: String) -> void:
 	print("VIEW: %s t=%.2f" % [view_name, _clock])
 	_view_label.text = "시점: %s   (C: 바꾸기)" % view_name
@@ -159,13 +226,19 @@ func _restart() -> void:
 	get_tree().reload_current_scene()
 
 
-func _on_player_entered_road() -> void:
+func _on_car_honk() -> void:
+	if state == State.PLAYING:
+		audio.play("horn")
+
+
+func _on_player_car_hit() -> void:
 	if state != State.PLAYING:
 		return
+	print("CAR HIT: t=%.2f s=%.1f lateral=%.2f lane=%d" % [_clock, player.s, player.lateral, player.lane])
 	player.stop()
 	audio.play("horn")
 	camera.shake(1.0)
-	_fail("road", "차도에 들어갔어요!\n유모차는 인도로만 다녀야 해요")
+	_fail("car", "차와 부딪혔어요!\n차가 오는지 잘 보고 다녀요")
 
 
 func _on_player_hit(safety: int, kind: String) -> void:
@@ -208,9 +281,37 @@ func _set_state(s: State, reason: String) -> void:
 	print("STATE: %s reason=%s t=%.2f" % [State.keys()[s], reason, _clock])
 
 
+func _check_ginkgo_entry() -> void:
+	var inside: bool = state == State.PLAYING and course.section_at(player.s).type == "ginkgo"
+	# 횡단보도로 끊긴 조각마다가 아니라 처음 한 번만
+	if inside and not _in_ginkgo:
+		_flash_label("은행나무 길! 열매 조심", 1.5)
+		_in_ginkgo = true
+
+
+func _flash_label(text: String, hold: float) -> void:
+	print("BANNER: %s t=%.2f" % [text, _clock])
+	_view_label.text = text
+	_view_label.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(hold)
+	tw.tween_property(_view_label, "modulate:a", 0.0, 0.5)
+
+
 func _update_hud() -> void:
-	var remaining := maxf(0.0, World.COURSE_LENGTH - player.distance_travelled())
+	_check_ginkgo_entry()
+	var remaining := maxf(0.0, course.length - player.distance_travelled())
+	if _cw_label:
+		var hint := _crosswalk_hint() if state == State.PLAYING else ""
+		_cw_label.visible = hint != ""
+		_cw_label.text = hint
 	top_label.text = "점수 %d    남은 거리 %dm    안전 %d/%d    속도 %.1fm/s" % [score(), int(ceil(remaining)), player.safety, player.MAX_SAFETY, player.speed]
+
+
+## 웹에선 명령줄 인자가 없으니 주소에 ?fps 를 붙이면 FPS를 콘솔에 찍는다
+func _fps_log_web() -> bool:
+	var q = JavaScriptBridge.eval("window.location.search", true)
+	return typeof(q) == TYPE_STRING and "fps" in q
 
 
 # ---------- debug ----------
@@ -245,6 +346,14 @@ func _parse_debug_args() -> void:
 				var c: PackedStringArray = kv[1].split(",")
 				camera.offset = Vector3(c[0].to_float(), c[1].to_float(), c[2].to_float())
 				camera.look_at_player = true
+			"--start-s":
+				player.s = clampf(kv[1].to_float(), 0.0, course.length - 1.0)
+			"--hold":
+				for item in kv[1].split(","):
+					var ar: PackedStringArray = item.split(":")
+					var tt: PackedStringArray = ar[1].split("-")
+					_presses.append([tt[0].to_float(), ar[0], true])
+					_presses.append([tt[1].to_float(), ar[0], false])
 			"--press-at":
 				for item in kv[1].split(","):
 					var tp: PackedStringArray = item.split(":")
@@ -279,14 +388,25 @@ func _run_debug_timeline() -> void:
 		get_tree().quit()
 
 
-## 아직 완전히 지나가지 않은 가장 가까운 줄의 빈 레인으로 한 칸씩 이동.
+## 자동 조종: 횡단보도 빨간불이면 멈추고 초록불에 출발, 장애물은 가장 가까운 줄의 빈 레인으로 한 칸씩.
 func _run_autopilot() -> void:
-	if state != State.PLAYING or _clock - _autopilot_last_move < 0.12:
+	if state != State.PLAYING:
+		player.extra_accel = 0.0
+		return
+	player.extra_accel = _autopilot_accel()
+	if _clock - _autopilot_last_move < 0.12:
 		return
 	var d: float = player.distance_travelled()
+	# 차도 쪽 레인(3)에 있으면 인도로 돌아온다
+	if player.lane > 2:
+		player.change_lane_index(-1)
+		_autopilot_last_move = _clock
+		return
 	for row in spawner.plan:
 		if row["distance"] + 1.5 < d:
 			continue
+		if row["distance"] - d > 25.0:
+			return
 		var free: Array = Plan.free_lanes(row)
 		if player.lane in free:
 			return
@@ -294,9 +414,19 @@ func _run_autopilot() -> void:
 		for lane in free:
 			if absi(lane - player.lane) < absi(target - player.lane):
 				target = lane
-		player.change_lane(signi(target - player.lane))
+		player.change_lane_index(signi(target - player.lane))
 		_autopilot_last_move = _clock
 		return
+
+
+func _autopilot_accel() -> float:
+	var i: int = course.in_crosswalk_approach(player.s)
+	if i < 0:
+		return 0.0
+	for cw in crosswalks:
+		if cw.index == i and cw.light == Crosswalk.Light.RED and player.s < cw.section.from:
+			return -player.ACCELERATION * 2.0
+	return player.ACCELERATION if player.speed < 8.0 else 0.0
 
 
 func _save_screenshot() -> void:

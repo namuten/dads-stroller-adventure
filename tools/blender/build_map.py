@@ -1,0 +1,209 @@
+"""mesh_input.json → 청크별 지도 GLB (assets/models/map/Map_00.glb …).
+
+Run (stroller_game/ 에서):
+  blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map [--render OUT_DIR]
+
+좌표: 입력 (x, z)는 Godot 기준(x = 동, z = −북). Blender로는 (x, −z, 높이)로 옮기고
+export_yup=True로 내보내면 Godot에서 다시 (x, 높이, z)가 된다. 원점 = 로컬 (0,0)이라 청크를 옮길 필요 없음.
+"""
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+SRC = ARGS[0] if ARGS else "data/osm/mesh_input.json"
+OUT = ARGS[1] if len(ARGS) > 1 else "assets/models/map"
+RENDER = ARGS[ARGS.index("--render") + 1] if "--render" in ARGS else None
+
+# 재질: 이름 고정 (Godot에서 이름으로 찾을 수 있게)
+COLORS = {
+    "Asphalt": (0.20, 0.21, 0.23), "Paving": (0.70, 0.60, 0.52), "Curb": (0.62, 0.62, 0.60),
+    "Stripe": (0.92, 0.92, 0.90), "Marking": (0.93, 0.74, 0.10), "Grass": (0.42, 0.62, 0.33),
+    "Ground": (0.74, 0.71, 0.66), "Dirt": (0.76, 0.64, 0.45),
+    "Bld_apartment": (0.89, 0.86, 0.80), "Bld_school": (0.86, 0.72, 0.56), "Bld_commercial": (0.78, 0.81, 0.83),
+    "Bld_house": (0.84, 0.76, 0.69), "Bld_other": (0.80, 0.78, 0.74), "Roof": (0.50, 0.52, 0.55),
+    "WindowBand": (0.33, 0.44, 0.54),
+}
+# 층(레이어) → (재질, 바닥 높이, 윗면 높이). 바닥 == 윗면이면 판, 다르면 벽까지 압출
+LAYERS = {
+    "ground": ("Ground", 0.0, 0.02), "dirt": ("Dirt", 0.0, 0.03), "road": ("Asphalt", 0.0, 0.0),
+    "marking": ("Marking", 0.01, 0.01), "crosswalk_stripe": ("Stripe", 0.01, 0.01),
+    "sidewalk": ("Paving", 0.0, 0.15), "curb": ("Curb", 0.0, 0.2), "green": ("Grass", 0.0, 0.12),
+}
+FLOOR = 3.0
+WINDOW_KINDS = {"apartment", "commercial", "house"}
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def material(name):
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes.get("Principled BSDF")
+        bsdf.inputs["Base Color"].default_value = (*COLORS[name], 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.9
+    return m
+
+
+class ChunkMesh:
+    def __init__(self):
+        self.bm = bmesh.new()
+        self.mats: list[str] = []
+
+    def _mi(self, name):
+        if name not in self.mats:
+            self.mats.append(name)
+        return self.mats.index(name)
+
+    def face(self, pts, mat):
+        vs = [self.bm.verts.new(p) for p in pts]
+        try:
+            f = self.bm.faces.new(vs)
+        except ValueError:
+            return None
+        f.material_index = self._mi(mat)
+        return f
+
+    def flat(self, ring, h, mat):
+        """ring: Blender XY 반시계 → 윗면(+Z)."""
+        f = self.face([(x, y, h) for x, y in ring], mat)
+        if f is not None and len(ring) > 4:
+            bmesh.ops.triangulate(self.bm, faces=[f], quad_method="BEAUTY", ngon_method="BEAUTY")
+
+    def walls(self, ring, z0, z1, mat, window=False):
+        n = len(ring)
+        for i in range(n):
+            a, b = ring[i], ring[(i + 1) % n]
+            length = math.dist(a, b)
+            if length < 1e-3:
+                continue
+            levels = [z0, z1]
+            mats = [mat]
+            if window and length >= 2.0 and z1 - z0 >= FLOOR:
+                levels, mats = [z0], []
+                z = z0
+                while z + FLOOR <= z1 + 1e-6:
+                    levels += [z + 1.0, z + 2.2, z + FLOOR]
+                    mats += [mat, "WindowBand", mat]
+                    z += FLOOR
+                if levels[-1] < z1 - 1e-6:
+                    levels.append(z1)
+                    mats.append(mat)
+            for (lo, hi), m in zip(zip(levels[:-1], levels[1:]), mats):
+                self.face([(a[0], a[1], lo), (b[0], b[1], lo), (b[0], b[1], hi), (a[0], a[1], hi)], m)
+
+    def to_object(self, name):
+        me = bpy.data.meshes.new(name)
+        self.bm.to_mesh(me)
+        self.bm.free()
+        for m in self.mats:
+            me.materials.append(material(m))
+        for p in me.polygons:
+            p.use_smooth = False
+        obj = bpy.data.objects.new(name, me)
+        bpy.context.scene.collection.objects.link(obj)
+        return obj
+
+
+def to_blender(ring):
+    pts = [(x, -z) for x, z in ring]
+    area = sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
+    return pts if area > 0 else pts[::-1]
+
+
+def build_chunk(chunk):
+    cm = ChunkMesh()
+    for layer, (mat, z0, z1) in LAYERS.items():
+        for ring in chunk["layers"].get(layer, []):
+            if len(ring) < 3:
+                continue
+            r = to_blender(ring)
+            cm.flat(r, z1, mat)
+            if z1 > z0:
+                cm.walls(r, z0, z1, mat)
+    for b in chunk["layers"].get("buildings", []):
+        r = to_blender(b["poly"])
+        if len(r) < 3:
+            continue
+        mat = f"Bld_{b['kind']}"
+        h = float(b["height"])
+        cm.walls(r, 0.0, h, mat, window=b["kind"] in WINDOW_KINDS and h >= 9.0)
+        # 지붕 띠: 0.3m 난간 + 지붕면
+        cm.walls(r, h, h + 0.3, "Roof")
+        cm.flat(r, h + 0.3, "Roof")
+    name = f"Map_{chunk['id']:02d}"
+    obj = cm.to_object(name)
+    tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    return obj, tris
+
+
+def export(obj, path):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.gltf(filepath=os.path.abspath(path), export_format="GLB", export_yup=True,
+                              export_apply=True, use_selection=True, export_animations=False)
+
+
+def render_views(objs, data, out_dir):
+    """학교 앞·도착 지점 확인용 렌더 2장."""
+    os.makedirs(out_dir, exist_ok=True)
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items} else "BLENDER_WORKBENCH"
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+    world = bpy.data.worlds.new("Sky")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs[0].default_value = (0.62, 0.78, 0.95, 1)
+    world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
+    scene.world = world
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+    sun.data.energy = 3.0
+    sun.rotation_euler = (math.radians(50), 0, math.radians(30))
+    scene.collection.objects.link(sun)
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    cam.data.lens = 24
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    for name, (eye, look) in data.items():
+        cam.location = Vector(eye)
+        d = Vector(look) - Vector(eye)
+        cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+        scene.render.filepath = os.path.abspath(os.path.join(out_dir, f"{name}.png"))
+        bpy.ops.render.render(write_still=True)
+
+
+def main():
+    data = json.loads(open(SRC, encoding="utf-8").read())
+    reset()
+    os.makedirs(OUT, exist_ok=True)
+    objs, report = [], []
+    for chunk in data["chunks"]:
+        obj, tris = build_chunk(chunk)
+        export(obj, os.path.join(OUT, f"{obj.name}.glb"))
+        objs.append(obj)
+        report.append((obj.name, tris))
+    for name, tris in report:
+        print(f"MAP {name} tris={tris}")
+    if RENDER:
+        views = json.loads(open(os.path.join(os.path.dirname(SRC), "..", "course.json"), encoding="utf-8").read())
+        pts = views["points"]
+
+        def at(s, up, back):
+            i = min(int(s), len(pts) - 2)
+            (x0, z0), (x1, z1) = pts[max(0, i - back)], pts[i]
+            return (x0, -z0, up), (x1, -z1, 1.2)
+
+        school_s = next((sec["from"] + 60 for sec in views["sections"] if sec["type"] == "ginkgo" and sec["to"] - sec["from"] > 100), 300)
+        render_views(objs, {"school_front": at(school_s, 4.0, 12), "arrival": at(len(pts) - 3, 6.0, 25)}, RENDER)
+
+
+main()
