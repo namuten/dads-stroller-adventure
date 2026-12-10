@@ -1,0 +1,127 @@
+# 작업 인계 — 아빠의 등원 작전 (2026-12-10 기준)
+
+팀에서 이어서 작업하기 위한 정리. 새로 합류한 사람과 새 Claude 세션은 이 문서부터 읽으면 된다.
+
+## 1. 한 줄 요약
+
+Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원길**(OpenStreetMap 데이터로 만든 3D 지도)을 따라
+다솔어린이집까지 간다. 핵심 목표는 **"배경이 실제 장소처럼 느껴질 것"**.
+
+- 저장소: `github.com/namuten/dads-stroller-adventure` (게임 폴더 = 저장소 루트 `stroller_game/`)
+- 작업 브랜치: `feature/real-map-background` (main 아님)
+- 웹 플레이(배포본, main 기준이라 아직 예전 직선 코스): https://namuten.github.io/dads-stroller-adventure/
+
+## 2. 현재 상태
+
+| 항목 | 상태 |
+|---|---|
+| 실제 지도 배경 1차 (Task 1~11) | 커밋·푸시 완료 `ad6ff4b` |
+| 그 뒤 사용자 피드백 반영 (아래 4장) | 커밋·푸시 완료 (이 문서와 같은 커밋) |
+| 테스트 | 모두 통과 (아래 6장) |
+| 화면 품질 | 스크린샷으로만 확인. 사람이 직접 플레이 확인 필요 |
+| 웹 FPS | 미확인 (브라우저에서 `index.html?fps` → 콘솔 `FPS: n`) |
+
+커밋 전 변경을 올릴 때 제안 메시지:
+```
+feat(map): add sidewalk start, crossing walk, signs and school look
+```
+
+## 3. 게임 규칙 (사용자가 정한 것)
+
+- 직선이 아니라 **실제 길 모양을 따라** 걷는다. 출발 = ① 교차로(논현로12길 위, 집 주소 아님), 도착 = 다솔어린이집(개포로 264 단지 안).
+- **인도 위에서 출발**한다. 차도에 들어가도 되지만 **차와 부딪히면 실패**.
+- **장애물은 서울포이초등학교 앞 은행나무 길에만** 있다. 다른 구간은 길만 따라간다.
+- **신호 횡단보도 3곳**(사용자 현장 확인): 빨간불 8초 / 초록불 6초. 빨간불엔 차가 지나가고 초록불엔 차가 정지선에서 멈춘다. 별도 "신호 위반 실패"는 없고 차에 치이면 실패.
+- **S를 누르고 있으면 어디서든 멈춘다.**
+- 오른쪽 아래 = 미니맵(북쪽 위, 지나온 길·은행나무 구간·신호 색·현재 위치). 오른쪽 위 = "앞에서" 카메라.
+- `--no-map`이면 예전 직선 코스로 실행(대체 경로, 깨지면 안 됨).
+
+## 4. 1차 커밋 뒤 반영한 피드백 (커밋 전)
+
+1. 인도 위 출발 — 등원길이 따라 걷는 골목(residential 등)에도 인도(추정 3.5m)를 둠
+2. 어디서든 정지 (예전엔 횡단보도 앞 20m 안에서만)
+3. 오른쪽 아래 미니맵 ("차도에서" 카메라 자리를 바꿈)
+4. 횡단보도 — 앞을 본 채 옆으로 미끄러지던 것을, 몸을 돌려 길을 가로질러 걷게(최대 6m/s, 건너는 중 레인 변경 불가)
+5. 레인 위치가 바뀌는 곳은 바뀌는 폭에 비례한 거리(최소 6m)에 걸쳐 천천히 이동, 횡단보도 구간은 건드리지 않음
+6. 바닥 깜빡임 — 차선·줄무늬 높이 1cm→3cm, 지도 밖 바닥 −0.3m, 카메라 near 0.2 / far 600
+7. 가게 간판 22개 — OSM 실제 가게(이름·위치·업종). 업종별 색, 가까운 건물 길 쪽 벽에 부착, 없으면 기둥 간판
+8. 서울포이초등학교 — 건물 2동 크림색·초록 창틀 4층, 교명 간판·시계, 길 쪽 담장, 교문, 운동장 골대
+9. 학교 앞 "머리 높이 깜빡이는 벽" — 1.8m 막힌 담장이 원인으로 추정 → 0.5m 콘크리트 턱 + 반투명 철망, 그림자 bias 조정. **사용자 재확인 필요**
+
+## 5. 구조
+
+```
+tools/gis/            Python(uv venv .venv, 3.12): OSM → 로컬 좌표 데이터
+  config.json         출발 규칙·도착 좌표·학교 이름·사용자 확인 신호등·start_trim_m
+  fetch_osm.py        OSMnx로 Overpass 1회 조회(캐시 data/osm/raw, git 제외) → data/osm/*.geojson
+  build_course.py     → data/course.json (중심선·단면·구간·교차차량 경로·미니맵 정보)
+  mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판)
+  course.py, geo.py   순수 기하 함수 / 투영(출발점 중심 tmerc, x=동, z=−북)
+tools/blender/
+  build_map.py        mesh_input.json → assets/models/map/Map_00~06.glb (청크 100m)
+  build_assets.py     캐릭터·소품 GLB (`-- assets/models 이름...`으로 일부만)
+scripts/ (Godot)
+  course.gd           길 모델: s(거리)·offset(오른쪽+) → 월드 좌표, 단면·구간, 없으면 직선 대체
+  player.gd           길 따라 전진, 레인, 횡단보도 건너기 모드, 차 충돌
+  car_system.gd       경로 차량(car_lanes) + 교차 차량(cross_paths), 초록불 정지
+  crosswalk.gd        신호 타이머·신호등 불빛
+  world.gd            지도 청크·소품 로드(지도 모드) / 예전 직선 월드
+  props.gd            소품·간판·교문·시계·골대
+  minimap.gd, split_view.gd, camera_follow.gd, obstacle_spawner.gd, main.gd …
+tests/                Godot 테스트 4개 + fixtures
+docs/                 설계(2026-12-10-real-map-background-design.md), 계획(plans/), 라이선스(map-license.md)
+```
+
+course.json 핵심: `cross[]`는 s 구간별 단면(`lanes`[4] 0=건물 쪽…3=차도 쪽, `lanes_to`면 구간 안 보간, `road`, `sidewalk`, `car_lanes`[{offset, dir}], `keep`=횡단보도라 보간에 안 먹힘), `sections[]`(street/ginkgo/crosswalk, `signal`, `switch`=건너편 인도로 옮겨 가는 횡단, `source`).
+
+## 6. 명령
+
+```bash
+cd stroller_game
+godot --path .                                   # 플레이
+# 테스트
+for t in test_lane_logic test_obstacle_plan test_course test_minimap; do godot --headless --path . -s tests/$t.gd; done
+tools/gis/.venv/bin/python -m pytest tools/gis/tests -q        # 46 passed
+# 시나리오 (로그의 STATE 줄)
+godot --headless --path . -- --autostart --autopilot --quit-at=120     # → FINISHED
+godot --headless --path . -- --autostart --speed=14 --quit-at=40      # 빨간불 그대로 → FAILED reason=car
+godot --headless --path . -- --autostart --start-s=205 --quit-at=40   # 은행나무 구간 장애물 → FAILED reason=safety
+# 지도 다시 만들기 (README "지도 데이터 다시 만들기" 참고)
+tools/gis/.venv/bin/python tools/gis/build_course.py && tools/gis/.venv/bin/python tools/gis/mesh_input.py
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map
+godot --headless --path . --import
+godot --headless --path . --export-release "Web" web/index.html
+```
+디버그 인자: `--no-map --autostart --autopilot --speed= --start-s= --hold=action:t0-t1 --press-at= --quit-at= --screenshot= --shot-at= --fps-log`.
+headless 종료 때 `ObjectDB instances leaked` 경고는 기존부터 있던 것(무해).
+
+## 7. 지켜야 할 원칙
+
+- **개인정보:** 집 주소(번지)를 저장소·데이터·로그에 넣지 않는다. 확인: `grep -rnE "논현로12길 ?[0-9]" . --exclude-dir=.git` → 0건. 사용자 지도 캡처(`스크린샷*.png`)는 `.gitignore`와 웹 export에서 제외됨 — 지우지도 커밋하지도 말 것.
+- **라이선스:** OSM ODbL 1.0. 화면 출처 표시 유지(`Map data © OpenStreetMap contributors`). OSM 타일 서버 대량 다운로드 금지. 자세히 `docs/map-license.md`.
+- **실제처럼 보이게 지어내지 않기:** OSM에 없는 값(도로 폭·인도·건물 높이·채움 빌라 64채·은행나무·학교 꾸밈·교문 위치)은 데이터에 `estimated`/`source:"game"`로 표시하고 `docs/map-license.md` 표에 적는다.
+- 엔진·캐릭터·UI·점수·카메라 프리셋·일시정지/재시작·디버그 인자는 유지.
+
+## 8. 내가 내린 결정 중 다시 볼 만한 것
+
+- 로컬 투영은 UTM 대신 출발점 중심 tmerc(정북 정렬).
+- 도로 폭은 등급 기본값(tertiary 9m 등), 인도 3.5m — 실제와 다를 수 있어 실제 건물 2채(학교 1채 포함)를 걷는 길 띠만큼 잘라냄(`clipped`). **실측 폭을 넣으면 해결.**
+- 신호 횡단보도 ③(169m)·④(206m)는 OSM상 걷던 길 위 노드 → 건너편 인도로 옮겨 가는 횡단으로 해석. 걷는 쪽은 은행나무 길에서 학교 쪽이 되게 자동 결정.
+- 횡단보도 접근 구간 20m(14m/s에서 멈추는 거리 16.3m 때문), 교차 차량 경로당 3대, 정지 위치는 차 길이 고려해 뒤로.
+- 40m 미만 은행나무 조각엔 장애물 없음. 지도 은행나무 1.8배.
+- 어린이집 모델은 코스 끝에 문, 걸어온 쪽을 봄.
+
+## 9. 다음 할 일 (후보)
+
+1. 지금 변경 커밋·푸시 → 사용자 플레이 피드백 (담장 깜빡임 해결됐는지 먼저)
+2. 웹 FPS 30 이상 확인
+3. 사용자 제안 남은 것: 도로명 표지판(교차로), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
+4. 실제 교문 위치·학교 층수·도로 폭을 사용자에게 받아 반영
+5. main에 합쳐 GitHub Pages 배포 (PR은 사용자 확인 후)
+
+## 10. 팀 작업 규칙 (사용자 전역 설정에서 온 것)
+
+- 답변·질문은 한국어.
+- `git commit`/`git push`/`gh pr create`는 사용자 확인 없이 실행하지 않는다(이번 1차 푸시는 사용자가 명시 허락). main 직접 push 금지, feature 브랜치에서 작업.
+- 커밋 형식 `<type>(<scope>): <subject>` (subject 50자 이내, 소문자 시작, 마침표 없음), 왜 했는지는 body에.
+- `.env`·인증서·비밀키 커밋 금지.

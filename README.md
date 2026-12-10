@@ -22,7 +22,7 @@ godot --editor --path stroller_game
 | A / ← | 왼쪽 레인 |
 | D / → | 오른쪽 레인 (차도에 들어가도 되지만 차와 부딪히면 실패) |
 | W / ↑ | 속도 증가 (누르고 있는 동안) |
-| S / ↓ | 속도 감소 (횡단보도 앞 20m 안에서는 멈출 수 있음 — 빨간불이면 멈추고 초록불에 건너기) |
+| S / ↓ | 속도 감소 — 누르고 있으면 멈춤 (빨간불이면 멈추고 초록불에 건너기) |
 | C | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
 | ESC | 일시정지 / 계속 |
 | R | 실패·도착 후 다시 하기 |
@@ -33,6 +33,9 @@ godot --editor --path stroller_game
 - 실제 길 모양을 따라 걷는다(직선 아님). 장애물은 학교 앞 은행나무 길에만 있다.
 - 차도에 들어가도 되지만 차와 부딪히면 실패. 골목은 인도가 없어 차가 가운데로 지나간다.
 - 신호 있는 횡단보도 3곳: 빨간불 8초 / 초록불 6초. 빨간불엔 차가 지나가고, 초록불엔 차가 정지선에서 멈춘다.
+- 오른쪽 아래 지도: 등원길(지나온 길 진하게, 은행나무 구간 노랑), 횡단보도 신호 색, 현재 위치 화살표.
+- 인도 위에서 출발한다(출발 골목 인도는 추정값).
+- 길가 가게 간판(CU, 미용실, 식당 등 22곳)은 OSM의 실제 가게 이름·위치. 서울포이초등학교는 교명 간판·시계·담장·교문·골대로 학교처럼 꾸몄다.
 - `--no-map`이면 예전 직선 코스로 실행한다.
 
 ## 테스트
@@ -43,6 +46,7 @@ cd stroller_game
 godot --headless --path . -s tests/test_lane_logic.gd        # → ALL PASS
 godot --headless --path . -s tests/test_obstacle_plan.gd     # → ALL PASS (50개 시드 회피 가능성)
 godot --headless --path . -s tests/test_course.gd            # → ALL PASS (경로 모델·직선 대체)
+godot --headless --path . -s tests/test_minimap.gd           # → ALL PASS (미니맵 좌표 맞춤)
 tools/gis/.venv/bin/python -m pytest tools/gis/tests -q      # → 지도 데이터 처리 테스트
 
 # 자동 입력 시나리오 (로그의 STATE 줄 확인). --autostart = 시작 화면 건너뛰기

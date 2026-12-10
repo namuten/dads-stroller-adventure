@@ -58,7 +58,7 @@ func _build_course_world() -> void:
 
 func _build_map() -> void:
 	# 지도 밖 먼 바닥 (안개 속으로 사라짐)
-	_plane(Vector2(2000, 2000), Vector3(0, -0.05, 0), _flat(Color(0.66, 0.66, 0.62)))
+	_plane(Vector2(2000, 2000), Vector3(0, -0.3, 0), _flat(Color(0.66, 0.66, 0.62)))
 	var paving := _paving_material()
 	paving.uv1_triplanar = true
 	paving.uv1_world_triplanar = true
@@ -67,7 +67,12 @@ func _build_map() -> void:
 	asphalt.uv1_triplanar = true
 	asphalt.uv1_world_triplanar = true
 	asphalt.uv1_scale = Vector3(0.25, 0.25, 0.25)
-	var override := {"Paving": paving, "Asphalt": asphalt}
+	# 학교 담장 위 철망: 반투명 (투명 재질은 그림자를 만들지 않음)
+	var fence := StandardMaterial3D.new()
+	fence.albedo_color = Color(0.2, 0.45, 0.3, 0.35)
+	fence.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fence.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var override := {"Paving": paving, "Asphalt": asphalt, "Fence": fence}
 	var n := 0
 	for f in _map_files():
 		var scene := load(MAP_DIR + f) as PackedScene
@@ -83,7 +88,7 @@ func _build_map() -> void:
 				var m := mesh.surface_get_material(i)
 				if m and override.has(m.resource_name):
 					mi.set_surface_override_material(i, override[m.resource_name])
-	var props := Props.place(self, Props.load_props(), ["lamp", "tree"])
+	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
 
 
@@ -134,6 +139,9 @@ func _build_environment() -> void:
 	sun.light_energy = 1.2
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 60.0
+	# 얇은 벽(담장 등)에 생기는 그림자 줄무늬 깜빡임 줄이기
+	sun.shadow_bias = 0.08
+	sun.shadow_normal_bias = 1.5
 	add_child(sun)
 
 	# 웹(Compatibility 렌더러)은 같은 값에서 햇빛 받는 면이 하얗게 날아가므로 밝기를 낮춘다

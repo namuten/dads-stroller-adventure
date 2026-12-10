@@ -35,6 +35,9 @@ var _look_point := Vector3.ZERO
 
 func _ready() -> void:
 	_target = get_node(target_path)
+	# 깊이 정밀도: 가까운 면을 너무 가깝게 두면 먼 바닥 면들이 깜빡인다(z-fighting)
+	near = 0.2
+	far = 600.0
 	snap()
 
 

@@ -159,3 +159,42 @@ def test_lane0_clear_of_cars_left_side():
             for c in cs["car_lanes"]:
                 assert abs(cs["lanes"][0] - c["offset"]) >= 1.55, (w, sw, c)
         w += 0.5
+
+
+def test_add_blends_scales_with_shift_and_spans_boundary():
+    from course import add_blends
+    a = {"from": 0.0, "to": 50.0, "lanes": [-7.5, -6.25, -5.0, -3.3], "road": [-4.5, 4.5], "sidewalk": None, "car_lanes": []}
+    b = {"from": 50.0, "to": 100.0, "lanes": [-1.5, -0.5, 0.5, 1.5], "road": None, "sidewalk": None, "car_lanes": []}
+    out = add_blends([a, b], min_len=6.0, per_m=2.0)
+    blend = [e for e in out if "lanes_to" in e]
+    assert len(blend) == 1
+    # 바뀌는 폭 6m → 12m에 걸쳐, 경계 앞뒤로 6m씩
+    assert blend[0]["from"] == pytest.approx(44.0) and blend[0]["to"] == pytest.approx(56.0)
+    assert blend[0]["lanes"] == a["lanes"] and blend[0]["lanes_to"] == b["lanes"]
+    for x, y in zip(out[:-1], out[1:]):
+        assert x["to"] == pytest.approx(y["from"])
+    assert out[0]["from"] == 0.0 and out[-1]["to"] == 100.0
+
+
+def test_add_blends_never_eats_switch_or_short_neighbors():
+    from course import add_blends
+    a = {"from": 0.0, "to": 50.0, "lanes": [-7.5, -6.0, -5.0, -3.3]}
+    sw = {"from": 50.0, "to": 56.0, "lanes": [-7.5, -6.0, -5.0, -3.3], "lanes_to": [7.5, 6.0, 5.0, 3.3]}
+    c = {"from": 56.0, "to": 60.0, "lanes": [7.5, 6.0, 5.0, 3.3]}
+    d = {"from": 60.0, "to": 100.0, "lanes": [1.5, 0.5, -0.5, -1.5]}
+    out = add_blends([a, sw, c, d], min_len=6.0, per_m=2.0)
+    assert out[1] == sw                                   # switch 그대로
+    blend = [e for e in out if "lanes_to" in e and e is not sw and e != sw]
+    assert len(blend) == 1
+    assert blend[0]["from"] >= 56.0 - 1e-9                # 앞쪽 짧은 구간(4m)만큼만 당겨 씀
+    for x, y in zip(out[:-1], out[1:]):
+        assert x["to"] == pytest.approx(y["from"])
+
+
+def test_add_blends_keeps_crosswalk_entries_whole():
+    from course import add_blends
+    cw = {"from": 50.0, "to": 54.0, "lanes": [-1.3, 0.2, 1.7, 1.7], "keep": True}
+    d = {"from": 54.0, "to": 100.0, "lanes": [1.5, 0.5, -0.5, -1.5]}
+    out = add_blends([cw, d])
+    assert out[0] == cw
+    assert out[1]["from"] == 54.0 and "lanes_to" in out[1]

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from shapely.geometry import LineString, Point, shape
 
-from course import (CROSSWALK_W, cross_path, cross_section, crosswalk_section, resample, round_corners,
+from course import (CROSSWALK_W, add_blends, cross_path, cross_section, crosswalk_section, resample, round_corners,
                     sections_from)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +22,8 @@ CONFIG = Path(__file__).with_name("config.json")
 ROAD_W = {"residential": 6.0, "service": 4.0, "living_street": 4.5, "tertiary": 9.0, "secondary": 14.0,
           "unclassified": 6.0, "primary": 18.0}
 BIG_ROADS = {"tertiary", "secondary", "primary", "trunk"}
+# 인도를 기본으로 두는 길 (service = 단지 진입로 등은 제외)
+SIDEWALK_ROADS = BIG_ROADS | {"residential", "living_street", "unclassified"}
 SIDEWALK_W = 3.5      # 게임용 기본 인도 폭 (레인 3개가 들어갈 최소)
 ALONG_MIN = 8.0       # 경로와 이만큼 겹쳐야 "따라 걷는 길"
 MIN_RUN = 5.0
@@ -62,10 +64,29 @@ def sidewalk_of(props: dict, estimated: list, label: str) -> tuple[str, float]:
         sw = SIDEWALK_W
     if tag in ("right", "left", "both"):
         return tag, sw
-    if props.get("highway") in BIG_ROADS:
-        estimated.append(f"{label}: 인도 {sw}m (태그 없음, 간선도로 기본값)")
+    if props.get("highway") in SIDEWALK_ROADS:
+        # 걷는 길은 인도 위에서 시작·진행 (사용자 요청 2026-12-10). 태그가 없으니 추정값
+        estimated.append(f"{label}: 인도 {sw}m (태그 없음, 기본값)")
         return "right", sw
     return "none", 0.0
+
+
+def map_context(route: LineString, roads: list[dict], school, school_name: str, radius: float = 120.0) -> dict:
+    """미니맵용 주변 도로(중심선+폭)와 랜드마크(학교 외곽선)."""
+    area = route.buffer(radius)
+    out_roads = []
+    for f in roads:
+        g = shape(f["geometry"]).intersection(area)
+        for part in getattr(g, "geoms", [g]):
+            if part.is_empty or part.geom_type != "LineString" or part.length < 3.0:
+                continue
+            pts = [[round(x, 1), round(z, 1)] for x, z in part.simplify(1.0).coords]
+            out_roads.append({"pts": pts, "w": road_width(f["properties"], [], "")})
+    marks = []
+    if school is not None:
+        ring = school.simplify(1.0).exterior.coords
+        marks.append({"name": school_name, "poly": [[round(x, 1), round(z, 1)] for x, z in list(ring)[:-1]]})
+    return {"roads": out_roads, "landmarks": marks}
 
 
 def main() -> None:
@@ -243,22 +264,12 @@ def main() -> None:
                 entry = {"lanes": before["lanes"], "lanes_to": after["lanes"], "road": before["road"],
                          "sidewalk": None, "car_lanes": before["car_lanes"]}
             else:
-                entry = {**crosswalk_section(), "lanes": before["lanes"]}
+                entry = {**crosswalk_section(), "lanes": before["lanes"], "keep": True}
         else:
             entry = dict(piece_at(mid)["cs"])
         cross.append({"from": round(a, 2), "to": round(b, 2), **entry})
-    # 레인이 바뀌는 경계는 6m 동안 부드럽게 옮겨 간다
-    blended: list[dict] = []
-    for e in cross:
-        if blended and "lanes_to" not in e:
-            prev = blended[-1]
-            prev_end = prev.get("lanes_to", prev["lanes"])
-            if prev_end != e["lanes"]:
-                cut = round(min(e["from"] + BLEND, (e["from"] + e["to"]) / 2), 2)
-                blended.append({**e, "to": cut, "lanes": prev_end, "lanes_to": e["lanes"]})
-                e = {**e, "from": cut}
-        blended.append(e)
-    cross = blended
+    # 레인이 바뀌는 경계는 바뀌는 폭에 비례한 거리(최소 6m)에 걸쳐 부드럽게 옮겨 간다
+    cross = add_blends(cross, BLEND, 2.0)
 
     # 8) 교차 차량 경로 (switch면 걷던 길의 차들이 지나간다)
     cross_paths = []
@@ -289,6 +300,7 @@ def main() -> None:
                                  if i in cw_of else {})} for i, sec in enumerate(sections)],
         "cross_paths": cross_paths,
         "kindergarten": kindergarten,
+        "map": map_context(route, roads, school, cfg["school_name"]),
         "source": meta["source"],
     }
     OUT.write_text(json.dumps(course, ensure_ascii=False, separators=(",", ":")))

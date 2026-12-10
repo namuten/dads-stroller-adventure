@@ -1,6 +1,6 @@
 extends CharacterBody3D
 ## 아빠 + 유모차. 길(course)을 따라 s만큼 전진하고, 단면의 레인(0~2 인도, 3 차도 쪽) 사이를 옮겨 다닌다.
-## 횡단보도 앞(course.in_crosswalk_approach)에서는 멈출 수 있다.
+## S를 누르고 있으면 어디서든 멈출 수 있다.
 
 signal reached_end
 ## 차와 부딪힘 (무적과 상관없이 즉시 실패)
@@ -35,6 +35,10 @@ var extra_accel := 0.0
 var _lateral_v := 0.0
 var _ground := 0.0
 var _car_hit := false
+## 횡단보도(건너편 인도로 옮겨 가는 곳)를 건너는 중이면 그 구간 {from, to, start, target}
+var _crossing: Dictionary = {}
+var _yaw := 0.0
+const CROSS_MAX_SPEED := 6.0  # 횡단보도는 이 속도 이하로 걸어서 건넌다
 
 var _invulnerable_t := 0.0
 var _shake_t := 0.0
@@ -57,14 +61,14 @@ func place() -> void:
 
 ## dir: +1 = 화면 오른쪽, -1 = 왼쪽
 func change_lane(dir: int) -> void:
-	if not active:
+	if not active or not _crossing.is_empty():
 		return
 	lane = LaneLogic.next_lane(lane, LaneLogic.index_dir(course.cross_at(s), dir))
 
 
 ## 레인 인덱스 방향으로 한 칸 (자동 조종용)
 func change_lane_index(dir: int) -> void:
-	if not active:
+	if not active or not _crossing.is_empty():
 		return
 	lane = LaneLogic.next_lane(lane, dir)
 
@@ -112,18 +116,43 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_pressed("speed_down"):
 		accel -= ACCELERATION
 	accel += extra_accel
+	# S로 어디서든 멈출 수 있다 (사용자 요청). allow_stop은 횡단보도 접근 구간 표시용
 	allow_stop = course.in_crosswalk_approach(s) >= 0
-	speed = LaneLogic.next_speed(speed, accel, delta, allow_stop)
+	speed = LaneLogic.next_speed(speed, accel, delta, true)
 
-	s = minf(s + speed * delta, course.length)
-	var target: float = course.lane_offset_at(s, lane)
-	_lateral_v = (target - lateral) * LANE_SWITCH_RATE
-	lateral += _lateral_v * minf(delta, 1.0 / LANE_SWITCH_RATE)
+	if _crossing.is_empty():
+		var next_s := minf(s + speed * delta, course.length)
+		var sec := _switch_crossing_between(s, next_s)
+		if not sec.is_empty():
+			# 횡단보도 앞에 닿으면 몸을 돌려 길을 가로질러 걷기 시작
+			s = sec.from
+			_crossing = {"from": sec.from, "to": sec.to, "start": lateral,
+				"target": LaneLogic.lane_offset(course.cross_at(sec.to + 0.01), lane)}
+		else:
+			s = next_s
+	if not _crossing.is_empty():
+		var c := _crossing
+		var r := LaneLogic.crossing_step(lateral, c.start, c.target, c.from, c.to, minf(speed, CROSS_MAX_SPEED) * delta)
+		var d_lat := r.y - lateral
+		var d_s := r.x - s
+		if absf(d_lat) + absf(d_s) > 1e-5:
+			_yaw = lerpf(_yaw, LaneLogic.crossing_yaw(d_lat, d_s), minf(1.0, 12.0 * delta))
+		_lateral_v = d_lat / delta if delta > 0.0 else 0.0
+		s = r.x
+		lateral = r.y
+		if is_equal_approx(lateral, c.target):
+			_crossing = {}
+			s = c.to + 0.01
+	else:
+		_yaw = lerpf(_yaw, 0.0, minf(1.0, 8.0 * delta))
+		var target: float = course.lane_offset_at(s, lane)
+		_lateral_v = (target - lateral) * LANE_SWITCH_RATE
+		lateral += _lateral_v * minf(delta, 1.0 / LANE_SWITCH_RATE)
 	_ground = lerpf(_ground, course.ground_y(s, lateral), minf(1.0, 12.0 * delta))
 	_apply_transform()
 
 	# 좌우 이동 방향으로 살짝 기울이고, 걸음에 맞춰 통통 튀는 연출
-	var target_roll := clampf(-_lateral_v * 0.03, -MAX_ROLL, MAX_ROLL)
+	var target_roll := 0.0 if not _crossing.is_empty() else clampf(-_lateral_v * 0.03, -MAX_ROLL, MAX_ROLL)
 	model.rotation.z = lerpf(model.rotation.z, target_roll, 10.0 * delta)
 	model.position.y = absf(sin(distance_travelled() * 2.2)) * 0.04
 	_update_hit_effect(delta)
@@ -135,7 +164,16 @@ func _physics_process(delta: float) -> void:
 
 
 func _apply_transform() -> void:
-	global_transform = Transform3D(course.basis_at(s), course.position_at(s, lateral) + Vector3(0, _ground, 0))
+	var b: Basis = course.basis_at(s).rotated(Vector3.UP, _yaw)
+	global_transform = Transform3D(b, course.position_at(s, lateral) + Vector3(0, _ground, 0))
+
+
+## (a, b] 사이에 시작점이 있는, 건너편으로 옮겨 가는 횡단보도 구간 (없으면 {})
+func _switch_crossing_between(a: float, b: float) -> Dictionary:
+	for sec in course.sections():
+		if sec.type == "crosswalk" and sec.get("switch", false) and sec.from > a and sec.from <= b:
+			return sec
+	return {}
 
 
 func _update_hit_effect(delta: float) -> void:

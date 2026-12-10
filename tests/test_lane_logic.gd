@@ -45,6 +45,17 @@ func _init() -> void:
 	_eq(LaneLogic.next_speed(8.0, -100.0, 0.1, true), 0.0, "brake to 0 when allowed")
 	_eq(LaneLogic.next_speed(8.0, 10.0, 0.1, false), 9.0, "accelerate")
 
+	# 횡단보도 건너기: 옆(lateral)으로 걷는 만큼 s는 구간 안에서 비례해 나아간다
+	var r: Vector2 = LaneLogic.crossing_step(-7.5, -7.5, 7.5, 100.0, 106.0, 3.0)
+	_eq(r.y, -4.5, "crossing lateral step")
+	_eq(r.x, 101.2, "crossing s proportional")
+	var end: Vector2 = LaneLogic.crossing_step(7.0, -7.5, 7.5, 100.0, 106.0, 3.0)
+	_eq(end.y, 7.5, "crossing clamps at target")
+	_eq(end.x, 106.0, "crossing ends at section end")
+	# 걷는 방향 → 몸 돌림: 오른쪽으로 건너면 오른쪽(음의 Y 회전)
+	_eq(LaneLogic.crossing_yaw(1.0, 0.0) < -1.5, true, "facing right while crossing right")
+	_eq(LaneLogic.crossing_yaw(-1.0, 0.0) > 1.5, true, "facing left while crossing left")
+
 	if _failures == 0:
 		print("ALL PASS")
 	quit(1 if _failures > 0 else 0)

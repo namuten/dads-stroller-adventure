@@ -80,8 +80,6 @@ func _ready() -> void:
 	_setup_crosswalks()
 	ui.map_credit = course.is_map
 	_fps_log = "--fps-log" in OS.get_cmdline_user_args() or (OS.has_feature("web") and _fps_log_web())
-	if course.is_map:
-		player.lane = 0  # 출발 골목엔 인도가 없어 건물 쪽 가장자리가 안전
 	player.place()
 	camera.snap()
 	# 차도에 들어가는 것은 허용 (차와 부딪히면 실패 — car_hit)
@@ -94,7 +92,8 @@ func _ready() -> void:
 	_parse_debug_args()
 	player.place()
 	for cam in [camera, views.front_cam, views.road_cam]:
-		cam.snap()
+		if cam:
+			cam.snap()
 
 	player.active = false
 	if _skip_start_screen or "--autostart" in OS.get_cmdline_user_args():
@@ -140,7 +139,7 @@ func _on_ui_pressed(action: String) -> void:
 
 ## 3분할 화면 구성 + HUD를 메인 화면(왼쪽) 폭에 맞춤 + 시점 이름 표시용 라벨.
 func _setup_views() -> void:
-	views.setup(camera, player)
+	views.setup(camera, player, course, crosswalks)
 	top_label.anchor_right = SplitView.MAIN_RATIO
 	_view_label = Label.new()
 	_view_label.add_theme_font_size_override("font_size", 22)

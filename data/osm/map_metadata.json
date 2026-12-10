@@ -6,7 +6,7 @@
   "local_crs": "+proj=tmerc +lat_0=37.4747679 +lon_0=127.0495099 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs",
   "data_crs": "EPSG:32652",
   "axes": "x = east (m), z = -north (m); Godot coordinates",
-  "fetched_at": "2026-12-10T03:47:52+00:00",
+  "fetched_at": "2026-12-10T06:22:09+00:00",
   "source": "© OpenStreetMap contributors, ODbL 1.0 — https://www.openstreetmap.org/copyright",
   "start_node": 3011650476,
   "start_rule": "auto:논현로12길×논현로",
@@ -22,23 +22,16 @@
     "sidewalks.geojson",
     "buildings.geojson",
     "crossings.geojson",
-    "areas.geojson"
+    "areas.geojson",
+    "pois.geojson"
   ],
   "counts": {
     "roads": 36,
     "sidewalks": 26,
     "buildings": 24,
     "crossings": 7,
-    "areas": 8
+    "areas": 8,
+    "pois": 51
   },
-  "estimated": [
-    "논현로12길 (way/183669608): 도로 폭 6.0m (등급 residential 기본값)",
-    "논현로10길 (way/183669462): 도로 폭 9.0m (등급 tertiary 기본값)",
-    "논현로10길 (way/183669462): 인도 3.5m (태그 없음, 간선도로 기본값)",
-    "개포로22길 (way/183669490): 도로 폭 9.0m (등급 tertiary 기본값)",
-    "개포로22길 (way/183669490): 인도 3.5m (태그 없음, 간선도로 기본값)",
-    "언주로7길 (way/183669514): 도로 폭 9.0m (등급 tertiary 기본값)",
-    "언주로7길 (way/183669514): 인도 3.5m (태그 없음, 간선도로 기본값)",
-    "service (way/887930232): 도로 폭 4.0m (등급 service 기본값)"
-  ]
+  "estimated": []
 }

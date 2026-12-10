@@ -11,6 +11,8 @@ var length := 0.0
 var is_map := false
 var cross_paths: Array = []
 var kindergarten: Dictionary = {}
+## 미니맵용 주변 도로·랜드마크 {roads: [{pts, w}], landmarks: [{name, poly}]}
+var map_context: Dictionary = {}
 var source := ""
 
 var _pts := PackedVector2Array()
@@ -51,6 +53,7 @@ static func load_or_straight(path: String):
 	c._sections = data.sections
 	c.cross_paths = data.get("cross_paths", [])
 	c.kindergarten = data.get("kindergarten", {})
+	c.map_context = data.get("map", {})
 	c.source = data.get("source", "")
 	c.is_map = true
 	return c
