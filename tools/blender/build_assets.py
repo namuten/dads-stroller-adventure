@@ -330,19 +330,56 @@ def build_daughter():
     export("Daughter.glb", 49)
 
 
+def vcolor_mat(name, rough=0.8):
+    """정점색(Color Attribute "Col")을 바탕색으로 쓰는 흰 재질 — 여러 색 덩어리를 서피스 1개로."""
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        nt = m.node_tree
+        bsdf = nt.nodes.get("Principled BSDF")
+        bsdf.inputs["Roughness"].default_value = rough
+        attr = nt.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "Col"
+        nt.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
+    return m
+
+
+def join_painted(name, parts, parent):
+    """parts: [(오브젝트, 정점색 RGB 또는 None)] → 메시 1개. 색이 있는 면은 정점색, None은 흰색(재질 색 그대로)."""
+    for obj, color in parts:
+        me = obj.data
+        attr = me.color_attributes.get("Col") or me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+        c = (*(color or (1.0, 1.0, 1.0)), 1.0)
+        for d in attr.data:
+            d.color = c
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj, _ in parts:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0][0]
+    bpy.ops.object.join()
+    joined = bpy.context.view_layer.objects.active
+    joined.name = joined.data.name = name
+    joined.parent = parent
+    return joined
+
+
 def build_tree():
+    """은행나무: 메시 1개(GinkgoTree_Mesh), 서피스 2개(Bark, Leaf=정점색 3가지 노랑) — draw call 줄이기."""
     reset("GinkgoTree")
     bark = mat("Bark", (0.45, 0.33, 0.24))
-    leaves = [mat("Leaf_A", (1.0, 0.8, 0.15)), mat("Leaf_B", (0.98, 0.7, 0.1)), mat("Leaf_C", (1.0, 0.88, 0.35))]
+    leaf = vcolor_mat("Leaf")
+    leaf_colors = [(1.0, 0.8, 0.15), (0.98, 0.7, 0.1), (1.0, 0.88, 0.35)]  # 예전 Leaf_A/B/C
     root = empty("GinkgoTree", (0, 0, 0))
-    cyl("Trunk", 0.16, 0.09, 2.4, (0, 0, 1.2), bark, root, 6)
-    rod("Branch_A", (0, 0, 1.6), (0.45, 0.2, 2.3), 0.05, bark, root)
-    rod("Branch_B", (0, 0, 1.8), (-0.4, -0.15, 2.5), 0.045, bark, root)
+    parts = [(cyl("Trunk", 0.16, 0.09, 2.4, (0, 0, 1.2), bark, None, 6), None),
+             (rod("Branch_A", (0, 0, 1.6), (0.45, 0.2, 2.3), 0.05, bark), None),
+             (rod("Branch_B", (0, 0, 1.8), (-0.4, -0.15, 2.5), 0.045, bark), None)]
     # 은행나무 특유의 위로 좁아지는 원뿔형 수관
     blobs = [((0, 0, 2.5), 0.85), ((0.35, 0.15, 2.45), 0.55), ((-0.3, -0.2, 2.6), 0.55),
              ((0, 0, 3.15), 0.65), ((0.1, -0.05, 3.7), 0.42)]
     for i, (p, r) in enumerate(blobs):
-        ico(f"Leaves_{i}", r, p, leaves[i % 3], root, 1, jitter=0.18, seed=i, scale=(1, 1, 0.9))
+        parts.append((ico(f"Leaves_{i}", r, p, leaf, None, 1, jitter=0.18, seed=i, scale=(1, 1, 0.9)), leaf_colors[i % 3]))
+    join_painted("GinkgoTree_Mesh", parts, root)
     export("GinkgoTree.glb")
 
 
