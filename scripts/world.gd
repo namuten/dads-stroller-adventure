@@ -67,11 +67,8 @@ func _build_map() -> void:
 	asphalt.uv1_triplanar = true
 	asphalt.uv1_world_triplanar = true
 	asphalt.uv1_scale = Vector3(0.25, 0.25, 0.25)
-	# 학교 담장 위 철망: 반투명 (투명 재질은 그림자를 만들지 않음)
-	var fence := StandardMaterial3D.new()
-	fence.albedo_color = Color(0.2, 0.45, 0.3, 0.35)
-	fence.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fence.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 학교 담장 위 철망: 마름모 격자를 잘라내 그린다(반투명 정렬 문제 없음, 양면)
+	var fence := _fence_material()
 	var override := {"Paving": paving, "Asphalt": asphalt, "Fence": fence}
 	var n := 0
 	for f in _map_files():
@@ -88,8 +85,38 @@ func _build_map() -> void:
 				var m := mesh.surface_get_material(i)
 				if m and override.has(m.resource_name):
 					mi.set_surface_override_material(i, override[m.resource_name])
+			_split_flat_surfaces(mi)  # 재질 교체 뒤에 (교체된 재질을 그대로 옮김)
 	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
+
+
+## 바닥 판(도로·인도·잔디 등) 재질 이름. 이 표면들은 그림자를 드리우지 않게 따로 뗀다.
+const FLAT_MATS := ["Ground", "Dirt", "Asphalt", "Marking", "Stripe", "Paving", "Curb", "Grass"]
+
+
+## 지도 청크는 모든 층이 한 메시라, 웹(Compatibility) 렌더러에서 바닥 판이 스스로에게 그림자를 드리워
+## 인도·도로 전체에 물결무늬가 프레임마다 깜빡인다(bias로는 안 잡힘). 바닥 판 표면만 그림자를
+## 드리우지 않는 별도 MeshInstance로 옮긴다. 그림자 받기는 그대로(나무·사람·건물 그림자는 보임).
+func _split_flat_surfaces(mi: MeshInstance3D) -> void:
+	var src: Mesh = mi.mesh
+	var flat := ArrayMesh.new()
+	var rest := ArrayMesh.new()
+	for i in src.get_surface_count():
+		var base := src.surface_get_material(i)
+		var dst := flat if base and base.resource_name in FLAT_MATS else rest
+		dst.add_surface_from_arrays(src.surface_get_primitive_type(i), src.surface_get_arrays(i))
+		dst.surface_set_material(dst.get_surface_count() - 1, mi.get_active_material(i))
+	if flat.get_surface_count() == 0:
+		return
+	mi.mesh = rest
+	for i in rest.get_surface_count():  # 재질은 새 메시에 넣었으니 옛 표면 번호의 교체 재질은 지운다
+		mi.set_surface_override_material(i, null)
+	var fmi := MeshInstance3D.new()
+	fmi.name = "Flat"
+	fmi.mesh = flat
+	fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fmi.visibility_range_end = mi.visibility_range_end
+	mi.add_child(fmi)
 
 
 func _map_files() -> Array:
@@ -299,13 +326,66 @@ func _plane(size: Vector2, pos: Vector3, mat: Material) -> MeshInstance3D:
 	return mi
 
 
+## 철망: 지도 메시에 UV가 없어서 판의 월드 좌표(판을 따라 u, 높이 v)로 마름모 격자·위 가로대·기둥을 그린다.
+## 선 가장자리는 fwidth로 부드럽게(픽셀 단위로 켜졌다 꺼지는 계단 깜빡임 방지), 멀어서 칸이 몇 픽셀 안 되면
+## 선 대신 평균 덮임 정도의 옅은 막으로 바뀐다(모아레 방지). 판 한 장이라 반투명 정렬 문제는 없다.
+const FENCE_SHADER := """
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque;
+uniform vec3 color : source_color = vec3(0.2, 0.45, 0.3);
+uniform float cell = 0.3;       // 마름모 한 칸(m)
+uniform float wire = 0.03;      // 철사 굵기(m)
+uniform float wire_alpha = 0.45; // 철사 진하기 (대비를 낮춰 움직일 때 덜 튀게)
+uniform float fill_alpha = 0.12; // 칸 사이 옅은 막
+uniform float top = 1.8;        // 철망 윗면 높이(m)
+uniform float post_gap = 2.5;   // 기둥 간격(m)
+varying vec3 wpos;
+varying vec3 wnrm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+// x: 칸 단위 좌표, hw: 선 반폭(칸 단위). 반환: 이 픽셀이 선에 덮인 정도 0~1
+float line_cov(float x, float hw) {
+	float d = abs(fract(x + 0.5) - 0.5);
+	float fw = max(fwidth(x), 1e-4);
+	float c = 1.0 - smoothstep(hw - fw, hw + fw, d);
+	float avg = min(1.0, 2.0 * hw);
+	return mix(c, avg, smoothstep(0.06, 0.25, fw));  // 칸이 약 16px보다 작아지면 서서히 평균 막으로
+}
+void fragment() {
+	vec2 t = normalize(vec2(-wnrm.z, wnrm.x) + vec2(1e-5));
+	float u = dot(wpos.xz, t);
+	float v = wpos.y;
+	float hw = 0.5 * wire / cell;
+	float a = max(line_cov((u + v) / cell, hw), line_cov((u - v) / cell, hw));
+	float fv = max(fwidth(v), 1e-4);
+	a = max(a, smoothstep(top - 0.05 - fv, top - 0.05 + fv, v));    // 위 가로대
+	a = max(a, line_cov(u / post_gap, 0.025 / post_gap));          // 기둥
+	ALBEDO = color;
+	ROUGHNESS = 0.7;
+	METALLIC = 0.3;
+	ALPHA = mix(fill_alpha, wire_alpha, a);
+}
+"""
+
+
+func _fence_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = FENCE_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
 func _paving_material() -> StandardMaterial3D:
 	# 보도블록: 64px 타일 하나 = 0.5m, 줄눈 + 약간의 색 변화
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
 	var base := Color(0.86, 0.74, 0.66)
-	var alt := Color(0.8, 0.68, 0.6)
-	var grout := Color(0.62, 0.56, 0.5)
+	# 줄눈·타일 색 대비를 낮춰 가까운 보도에서 움직일 때 생기는 모아레(깜빡임)를 줄인다
+	var alt := Color(0.83, 0.71, 0.63)
+	var grout := Color(0.74, 0.65, 0.58)
 	for y in size:
 		for x in size:
 			var c := base if (x < size / 2) == (y < size / 2) else alt
