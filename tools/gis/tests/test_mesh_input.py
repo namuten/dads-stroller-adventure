@@ -212,3 +212,57 @@ def test_school_fence_has_gate_gap():
     near_gate = Point(gate["x"], gate["z"]).buffer(2.9)
     assert all(not f.intersects(near_gate) for f in fence)
     assert sum(f.length for f in fence) > 100.0                  # 길 쪽 담장 대부분
+
+
+def test_school_fence_pushed_out_of_walking_band():
+    """OSM 학교 경계가 추정 도로·인도 안에 있으면 담장·교문을 인도 바깥 끝(+0.3m)으로 밀어낸다."""
+    from mesh_input import school_fence
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    school = box(-40, -200, -3.5, -60)      # 경계 x=-3.5: 차도 가장자리(-4.5)보다 안쪽
+    fence, gate = school_fence(school, course, gate_s=130.0, gap=6.0)
+    band = box(-8.29, -300, 8.29, 0)        # 차도 + 인도(-8) + 0.3m
+    assert fence and all(not f.intersects(band) for f in fence)
+    assert sum(f.length for f in fence) > 100.0
+    assert gate["x"] == pytest.approx(-8.3, abs=0.05) and gate["z"] == pytest.approx(-130.0, abs=0.5)
+    near_gate = Point(gate["x"], gate["z"]).buffer(2.9)
+    assert all(not f.intersects(near_gate) for f in fence)
+
+
+def test_school_fence_clears_sidewalk_on_non_walking_side():
+    """걷지 않는 쪽(인도 정보 없음)이어도 지도 메시에 깔린 같은 폭 인도 바깥으로 민다."""
+    from mesh_input import school_fence
+    walk_right = {"lanes": [7.5, 6.25, 5.0, 3.3], "road": [-4.5, 4.5], "sidewalk": [4.5, 8.0], "car_lanes": []}
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}], cross=[{"from": 0.0, "to": 300.0, **walk_right}])
+    school = box(-40, -200, -4.8, -60)
+    fence, gate = school_fence(school, course, gate_s=130.0)
+    assert all(not f.intersects(box(-8.29, -300, 0, 0)) for f in fence)
+    assert gate["x"] == pytest.approx(-8.3, abs=0.05)
+
+
+def test_chunking_lines():
+    """담장 선은 다각형이 아니라 꺾은선으로 청크에 나뉘어 들어간다 (한 장짜리 철망용)."""
+    route = LineString([(0, 0), (0, -250)])
+    fence = LineString([(-9, -10), (-9, -180), (-20, -190)])
+    chunks = build_chunks({"road": [box(-5, -250, 5, 0)]}, [], route, size=100.0, lines={"fence_line": [fence]})
+    lines = [(c["id"], ln) for c in chunks for ln in c["layers"].get("fence_line", [])]
+    assert {i for i, _ in lines} == {0, 1}
+    assert all(len(ln) >= 2 for _, ln in lines)
+    total = sum(LineString(ln).length for _, ln in lines)
+    assert total == pytest.approx(fence.length, abs=0.05)
+    assert all(LineString(ln).length <= 25.0 + 1e-6 for _, ln in lines)
+
+
+def test_surface_layers_dirt_not_under_green():
+    """운동장·놀이터(dirt)는 잔디(green) 밑에 묻히지 않는다: 겹치면 잔디에서 뺀다."""
+    from mesh_input import surface_layers
+    extent = box(-100, -100, 100, 100)
+    road = box(-5, -100, 5, 100)
+    walk = box(5, -100, 8, 100)
+    curb = box(4.8, -100, 5, 100)
+    green_src = box(20, 0, 60, 40)
+    dirt_src = box(30, 10, 50, 30)
+    out = surface_layers(extent, road, walk, curb, green_src, dirt_src)
+    assert out["dirt"].area == pytest.approx(dirt_src.area, rel=1e-6)
+    assert out["green"].intersection(out["dirt"]).area < 1e-6
+    assert out["green"].area == pytest.approx(green_src.area - dirt_src.area, rel=1e-6)
+    assert out["ground"].intersection(out["green"].union(out["dirt"])).area < 1e-6

@@ -37,7 +37,7 @@ LAYERS = {
     "sidewalk": ("Paving", 0.0, 0.15), "curb": ("Curb", 0.0, 0.2), "green": ("Grass", 0.0, 0.12),
     "fence": ("FenceBase", 0.0, 0.5),  # 학교 담장 아래 콘크리트 턱 (위 철망은 FENCE_MESH)
 }
-FENCE_MESH = ("Fence", 0.5, 1.8)  # 담장 위 철망 — Godot에서 반투명으로 바꿈
+FENCE_MESH = ("Fence", 0.5, 1.8)  # 담장 위 철망: fence_line 선 위 한 장짜리 세로 판(두께·윗면 없음), Godot에서 반투명·양면
 FLOOR = 3.0
 WINDOW_KINDS = {"apartment", "commercial", "house", "elementary"}
 WINDOW_MAT = {"elementary": "WindowSchool"}  # 초등학교는 초록 창틀
@@ -134,10 +134,12 @@ def build_chunk(chunk):
             cm.flat(r, z1, mat)
             if z1 > z0:
                 cm.walls(r, z0, z1, mat)
-            if layer == "fence":
-                fm, f0, f1 = FENCE_MESH
-                cm.walls(r, f0, f1, fm)
-                cm.flat(r, f1, fm)
+    fm, f0, f1 = FENCE_MESH
+    for line in chunk["layers"].get("fence_line", []):
+        pts = [(x, -z) for x, z in line]
+        for a, b in zip(pts[:-1], pts[1:]):
+            if math.dist(a, b) >= 1e-3:
+                cm.face([(a[0], a[1], f0), (b[0], b[1], f0), (b[0], b[1], f1), (a[0], a[1], f1)], fm)
     for b in chunk["layers"].get("buildings", []):
         r = to_blender(b["poly"])
         if len(r) < 3:
