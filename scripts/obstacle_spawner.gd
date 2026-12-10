@@ -141,12 +141,38 @@ func _load_ginkgo_parts() -> Array:
 		while n != glb and n is Node3D:
 			xf = (n as Node3D).transform * xf
 			n = n.get_parent()
-		var mesh: Mesh = mi.mesh
+		var mesh: Mesh = _near_fade_mesh(mi.mesh)
 		# 재질: 노드에 덮어쓴 것이 있으면 그것, 없으면 메시 표면 재질을 그대로 쓴다(표면이 여럿일 수 있음)
 		var mat: Material = mi.material_override
+		if mat is BaseMaterial3D:
+			mat = _near_fade(mat)
 		_ginkgo_parts.append({"mesh": mesh, "mat": mat, "xf": xf})
 	glb.free()
 	return _ginkgo_parts
+
+
+## 카메라 바로 앞의 은행나무(잎 덩어리 높이 4~8m)가 기본 카메라(높이 5.2m)를 지나칠 때 화면을 가리지 않게
+## 카메라에서 가까운 부분을 점무늬(디더)로 서서히 지운다. 반투명 정렬 문제가 없고 웹 렌더러에서도 된다.
+## 그림자 그리기에는 영향이 없다(빛 기준 거리는 멀다).
+const NEAR_FADE_FROM := 1.5  # 이보다 가까우면 안 보임
+const NEAR_FADE_TO := 4.5    # 이보다 멀면 그대로
+
+
+func _near_fade(m: BaseMaterial3D) -> BaseMaterial3D:
+	var c := m.duplicate() as BaseMaterial3D
+	c.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+	c.distance_fade_min_distance = NEAR_FADE_FROM
+	c.distance_fade_max_distance = NEAR_FADE_TO
+	return c
+
+
+func _near_fade_mesh(mesh: Mesh) -> Mesh:
+	var copy := mesh.duplicate() as Mesh
+	for i in copy.get_surface_count():
+		var m := copy.surface_get_material(i)
+		if m is BaseMaterial3D:
+			copy.surface_set_material(i, _near_fade(m))
+	return copy
 
 
 func _color_mat(c: Color) -> Material:
