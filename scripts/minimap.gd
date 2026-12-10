@@ -2,6 +2,7 @@ extends Control
 ## 미니맵: 북쪽이 위. 주변 도로·학교·등원길(지나온 부분은 진하게)·횡단보도 신호·도착지와 현재 위치를 그린다.
 
 const FONT := preload("res://assets/fonts/Jua-Regular.ttf")
+const UI := preload("res://scripts/ui.gd")
 const MARGIN := 14.0
 const BG := Color(0.95, 0.94, 0.9)
 const ROAD := Color(1, 1, 1)
@@ -122,7 +123,9 @@ func _draw() -> void:
 	draw_line(Vector2(ax, base.y), Vector2(ax, base.y - 8.0), grey, 1.5)
 	draw_colored_polygon(PackedVector2Array([Vector2(ax, base.y - 10.0), Vector2(ax - 3.5, base.y - 5.5), Vector2(ax + 3.5, base.y - 5.5)]), grey)
 	if course.is_map:
-		draw_string(FONT, Vector2(ax + 12.0, base.y), "© OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
+		# ©도 웹 글꼴에 없어서 직접 그린다
+		UI.draw_copyright(self, Vector2(ax + 16.0, base.y - 4.0), 5.0, grey)
+		draw_string(FONT, Vector2(ax + 25.0, base.y), "OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
 
 
 func _part(t: Transform2D, a: float, b: float) -> PackedVector2Array:
