@@ -39,6 +39,20 @@ func _init() -> void:
 	_true(not Plan.is_passable(too_close), "rows too close -> not passable")
 	_true(Plan.free_lanes({"distance": 1.0, "items": [{"lane": 1, "kind": "sign"}]}) == [0, 2], "free_lanes")
 
+	# 짧은 은행나무 구간 (지도 코스): 여유 거리를 길이에 맞춰 줄인다
+	var length := 60.0
+	while length <= 300.0:
+		var m: Vector2 = Plan.margins_for(length)
+		for seed in range(1, 51):
+			var r: Array = Plan.generate(seed, length, m.x, m.y)
+			_true(Plan.is_passable(r), "len %d seed %d passable" % [length, seed])
+			_true(r.size() >= 1, "len %d seed %d has rows" % [length, seed])
+			for row in r:
+				_true(row["distance"] >= m.x and row["distance"] <= length - m.y, "len %d row in margins" % length)
+		length += 20.0
+	_true(Plan.margins_for(600.0) == Vector2(30, 25), "margins_for(600)")
+	_true(Plan.margins_for(100.0) == Vector2(15, 10), "margins_for(100)")
+
 	if _failures == 0:
 		print("ALL PASS")
 	quit(1 if _failures > 0 else 0)

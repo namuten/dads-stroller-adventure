@@ -6,3 +6,12 @@ export_credentials.cfg
 # OS
 .DS_Store
 
+.superpowers/
+tools/gis/.venv/
+data/osm/raw/
+__pycache__/
+.pytest_cache/
+
+# 개인 위치가 담긴 지도 캡처
+/스크린샷*.png
+/스크린샷*.png.import

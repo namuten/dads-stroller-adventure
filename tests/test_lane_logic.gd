@@ -27,12 +27,35 @@ func _init() -> void:
 	_eq(LaneLogic.clamp_speed(1.0), 4.0, "speed min")
 	_eq(LaneLogic.clamp_speed(8.0), 8.0, "speed in range")
 
+	# 경로 단면 기반
+	var straight_cross := {"lanes": [-3.0, -1.5, 0.0, 3.2]}
+	_eq(LaneLogic.lane_offset(straight_cross, 3), 3.2, "lane_offset road")
+	_eq(LaneLogic.lane_offset(straight_cross, 9), 3.2, "lane_offset clamps")
+	var blend := {"from": 10.0, "to": 20.0, "lanes": [0.0, 1.0, 2.0, 3.0], "lanes_to": [10.0, 11.0, 12.0, 13.0]}
+	_eq(LaneLogic.lane_offset(blend, 1, 15.0), 6.0, "lane_offset blends with s")
+	_eq(LaneLogic.lane_offset(blend, 1), 1.0, "lane_offset without s")
+	# 오른쪽 키 = 실제 오른쪽: 레인 오프셋이 줄어드는 단면(오른쪽 인도)에선 인덱스 방향을 뒤집는다
+	_eq(LaneLogic.index_dir({"lanes": [-7.5, -6.25, -5.0, -3.3]}, 1), 1, "left walk: right key → +index")
+	_eq(LaneLogic.index_dir({"lanes": [7.5, 6.25, 5.0, 3.3]}, 1), -1, "right walk: right key → -index")
+	# 속도
+	_eq(LaneLogic.next_speed(0.0, 0.0, 0.1, true), 0.0, "stop allowed stays 0")
+	_eq(LaneLogic.next_speed(0.0, 0.0, 0.1, false), 0.6, "leaves stop smoothly")
+	_eq(LaneLogic.next_speed(3.9, 0.0, 0.1, false), 4.0, "reaches min")
+	_eq(LaneLogic.next_speed(20.0, 0.0, 0.1, false), 14.0, "max clamp")
+	_eq(LaneLogic.next_speed(8.0, -100.0, 0.1, true), 0.0, "brake to 0 when allowed")
+	_eq(LaneLogic.next_speed(8.0, 10.0, 0.1, false), 9.0, "accelerate")
+
 	if _failures == 0:
 		print("ALL PASS")
 	quit(1 if _failures > 0 else 0)
 
 
 func _eq(actual, expected, label: String) -> void:
+	if typeof(actual) == TYPE_FLOAT and typeof(expected) == TYPE_FLOAT:
+		if absf(actual - expected) > 1e-4:
+			_failures += 1
+			printerr("FAIL: %s — expected %s, got %s" % [label, expected, actual])
+		return
 	if actual != expected:
 		_failures += 1
 		printerr("FAIL: %s — expected %s, got %s" % [label, expected, actual])

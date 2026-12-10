@@ -12,8 +12,13 @@ const FONT := preload("res://assets/fonts/Jua-Regular.ttf")  # 웹에는 시스�
 const SIDEWALK_CENTER_X := (World.SIDEWALK_MIN_X + World.SIDEWALK_MAX_X) / 2.0
 
 
+## main이 주입 (없으면 직선 코스 끝)
+var course = null
+
+
 func _ready() -> void:
 	position = Vector3(SIDEWALK_CENTER_X, World.SIDEWALK_Y, -World.COURSE_LENGTH)
+	_place_on_course.call_deferred()
 	var glb := ModelLoader.instance("Kindergarten")
 	if glb:
 		add_child(glb)
@@ -21,6 +26,15 @@ func _ready() -> void:
 		return
 	_build_gate()
 	_build_building()
+
+
+## 지도 코스: 도착점(코스 끝)에 문을 두고, 걸어온 쪽을 바라보게 한다. 건물은 그 뒤(실제 건물 쪽)
+func _place_on_course() -> void:
+	if course == null or not course.is_map:
+		return
+	var f: Vector3 = course.forward_at(course.length)
+	position = course.position_at(course.length)
+	rotation.y = atan2(-f.x, -f.z)
 
 
 func celebrate() -> void:

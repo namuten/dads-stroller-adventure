@@ -14,12 +14,12 @@ const END_SAFE := 25.0
 const LANE_COUNT := 3
 
 
-static func generate(seed: int, course_length: float) -> Array:
+static func generate(seed: int, course_length: float, start_safe := START_SAFE, end_safe := END_SAFE) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var rows: Array = []
-	var d := START_SAFE
-	while d <= course_length - END_SAFE:
+	var d := start_safe
+	while d <= course_length - end_safe:
 		var blocked := 1 if rng.randf() < 0.55 else 2
 		var lanes := [0, 1, 2]
 		_shuffle(lanes, rng)
@@ -29,6 +29,11 @@ static func generate(seed: int, course_length: float) -> Array:
 		rows.append({"distance": d, "items": items})
 		d += rng.randf_range(MIN_GAP, MAX_GAP)
 	return rows
+
+
+## 구간 길이에 맞춘 시작/끝 여유 거리: (min(30, 15%), min(25, 10%))
+static func margins_for(length: float) -> Vector2:
+	return Vector2(minf(START_SAFE, length * 0.15), minf(END_SAFE, length * 0.1))
 
 
 static func free_lanes(row: Dictionary) -> Array:

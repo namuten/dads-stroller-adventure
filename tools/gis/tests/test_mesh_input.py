@@ -1,0 +1,149 @@
+import math
+
+import pytest
+from shapely.geometry import LineString, Polygon, box
+
+from mesh_input import (building_height, build_chunks, filler_buildings, ginkgo_props, signal_props,
+                        split_holes)
+
+
+def _course(sections, length=300.0, cross=None):
+    pts = [[0.0, -float(i)] for i in range(int(length) + 1)]
+    walk_left = {"lanes": [-7.5, -6.25, -5.0, -3.3], "road": [-4.5, 4.5], "sidewalk": [-8.0, -4.5],
+                 "car_lanes": [{"offset": 2.25, "dir": 1}, {"offset": -2.25, "dir": -1}]}
+    return {"length": length, "points": pts,
+            "cross": cross or [{"from": 0.0, "to": length, **walk_left}],
+            "sections": sections}
+
+
+def test_chunking():
+    route = LineString([(0, 0), (0, -250)])
+    big_road = box(-5, -250, 5, 0)                      # 여러 청크에 걸침
+    small = box(10, -20, 15, -10)
+    chunks = build_chunks({"road": [big_road], "green": [small]}, [], route, size=100.0)
+    assert [c["id"] for c in chunks] == [0, 1, 2]
+    total = sum(Polygon(p).area for c in chunks for p in c["layers"]["road"])
+    assert total == pytest.approx(big_road.area, rel=1e-3)
+    greens = [c["id"] for c in chunks for _ in c["layers"]["green"]]
+    assert greens == [0]                                 # 정확히 한 청크
+    for c in chunks:
+        for p in c["layers"]["road"]:
+            assert Polygon(p).exterior.is_ccw            # 반시계
+
+
+def test_split_holes():
+    ring = Polygon(box(0, 0, 10, 10).exterior.coords, [box(4, 4, 6, 6).exterior.coords])
+    parts = split_holes(ring)
+    assert all(len(p.interiors) == 0 for p in parts)
+    assert sum(p.area for p in parts) == pytest.approx(ring.area)
+
+
+def test_building_height():
+    assert building_height({"building": "apartments", "height": "47", "building:levels": "15"}) == (47.0, "apartment", False)
+    assert building_height({"building": "apartments", "building:levels": "5"}) == (15.0, "apartment", False)
+    assert building_height({"building": "apartments"}) == (45.0, "apartment", True)
+    assert building_height({"building": "school"}) == (15.0, "school", True)
+    assert building_height({"building": "commercial"}) == (9.0, "commercial", True)
+    assert building_height({"building": "house"}) == (7.0, "house", True)
+    assert building_height({"building": "yes"}) == (6.0, "other", True)
+
+
+def test_childcare_excluded():
+    from mesh_input import building_records
+    feats = [{"geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+              "properties": {"building": "yes", "amenity": "childcare"}},
+             {"geometry": {"type": "Polygon", "coordinates": [[[20, 0], [30, 0], [30, 10], [20, 10], [20, 0]]]},
+              "properties": {"building": "school"}}]
+    recs = building_records(feats)
+    assert len(recs) == 1 and recs[0]["kind"] == "school"
+
+
+def test_ginkgo_props_spacing():
+    secs = [{"from": 0.0, "to": 50.0, "type": "street"}, {"from": 50.0, "to": 200.0, "type": "ginkgo"},
+            {"from": 200.0, "to": 300.0, "type": "street"}]
+    course = _course(secs)
+    props = ginkgo_props(course)
+    assert props and all(p["kind"] == "ginkgo" and p["source"] == "game" for p in props)
+    for side in (-1, 1):
+        zs = sorted(-p["z"] for p in props if (p["x"] > 0) == (side > 0))
+        assert zs[0] >= 50.0 and zs[-1] <= 200.0
+        gaps = [b - a for a, b in zip(zs[:-1], zs[1:])]
+        assert all(abs(g - 7.5) <= 0.1 for g in gaps)
+    lanes = course["cross"][0]["lanes"]
+    for p in props:
+        # 레인 위가 아니다: 모든 레인에서 0.6m 이상 떨어짐
+        assert min(abs(p["x"] - o) for o in lanes) >= 0.6
+        # 걷는 쪽(왼쪽)은 인도 바깥 끝, 반대쪽은 차도 가장자리(길가)
+        assert p["x"] <= -8.0 or 4.5 <= p["x"] <= 6.0
+
+
+def test_signal_props():
+    secs = [{"from": 0.0, "to": 100.0, "type": "street", "signal": False},
+            {"from": 100.0, "to": 106.0, "type": "crosswalk", "signal": True, "switch": True},
+            {"from": 106.0, "to": 200.0, "type": "street", "signal": False},
+            {"from": 200.0, "to": 204.0, "type": "crosswalk", "signal": False, "switch": False},
+            {"from": 204.0, "to": 300.0, "type": "street", "signal": False}]
+    props = signal_props(_course(secs))
+    assert len(props) == 2
+    assert all(p["kind"] == "signal" and p["crosswalk"] == 1 for p in props)
+    xs = sorted(p["x"] for p in props)
+    assert xs[0] < 0 < xs[1]                              # 길 양쪽
+
+
+def test_filler_buildings_avoid_roads_and_real_buildings():
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    road = box(-4.5, -300, 4.5, 0)
+    real = box(-30, -60, -10, -40)
+    fill = filler_buildings(course, blocked=[road.buffer(3.5), real], seed=1)
+    assert fill
+    for b in fill:
+        poly = Polygon(b["poly"])
+        assert not poly.intersects(road.buffer(3.5)) and not poly.intersects(real)
+        assert b["estimated"] is True and b["source"] == "game"
+    # 같은 시드 → 같은 결과
+    assert fill == filler_buildings(course, blocked=[road.buffer(3.5), real], seed=1)
+
+
+def test_props_stay_off_lanes_at_inner_corner():
+    # 오른쪽으로 꺾는 L자 길, 걷는 쪽 = 오른쪽(모퉁이 안쪽)
+    pts = [[0.0, -float(i)] for i in range(60)] + [[float(i), -59.0] for i in range(1, 60)]
+    walk_right = {"lanes": [7.5, 6.25, 5.0, 3.3], "road": [-4.5, 4.5], "sidewalk": [4.5, 8.0],
+                  "car_lanes": [{"offset": 2.25, "dir": 1}, {"offset": -2.25, "dir": -1}]}
+    course = {"length": 118.0, "points": pts, "cross": [{"from": 0.0, "to": 118.0, **walk_right}],
+              "sections": [{"from": 0.0, "to": 118.0, "type": "ginkgo"}]}
+    from mesh_input import CourseGeom
+    cg = CourseGeom(course)
+    lane_pts = [cg.pos(s * 0.5, o) for s in range(0, 237) for o in walk_right["lanes"]]
+    for p in ginkgo_props(course):
+        assert min(math.dist((p["x"], p["z"]), q) for q in lane_pts) >= 0.6
+
+
+def test_ring_output_is_valid():
+    from mesh_input import _ring
+    wobbly = Polygon([(0, 0), (10, 0), (10, 0.02), (10.01, 0.03), (10, 10), (0, 10)])
+    assert Polygon(_ring(wobbly)).is_valid
+
+
+def test_ring_repairs_self_touching_polygon():
+    from mesh_input import _ring
+    pinched = Polygon([(0, 0), (10, 0), (10, 10), (5, 5.00001), (5, 5), (0, 10)])
+    assert Polygon(_ring(pinched)).is_valid
+
+
+def test_ring_valid_after_rounding():
+    from mesh_input import _ring
+    # 1mm 미만 폭의 가시: 소수 셋째 자리 반올림 뒤 자기 교차가 생기는 모양
+    spike = Polygon([(0, 0), (10, 0), (10, 5), (20, 5.0004), (10.0004, 5.0001), (10, 10), (0, 10)])
+    assert Polygon(_ring(spike)).is_valid
+
+
+def test_buildings_clipped_off_walking_corridor():
+    from mesh_input import clip_buildings, walking_corridor
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    corridor = walking_corridor(course, margin=1.0)
+    recs = [{"geom": box(-12, -60, -6, -40), "height": 15.0, "kind": "school", "estimated": False, "source": "osm"},
+            {"geom": box(-40, -60, -20, -40), "height": 9.0, "kind": "house", "estimated": True, "source": "osm"}]
+    out = clip_buildings(recs, corridor)
+    assert len(out) == 2
+    assert not out[0]["geom"].intersects(corridor.buffer(-0.01))
+    assert out[0]["clipped"] is True and "clipped" not in out[1]

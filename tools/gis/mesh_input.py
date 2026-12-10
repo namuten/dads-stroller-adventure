@@ -1,0 +1,426 @@
+"""OSM GeoJSON + course.json → Blender 입력(mesh_input.json)과 소품 위치(props.json).
+
+실행: tools/gis/.venv/bin/python tools/gis/mesh_input.py
+좌표: x = 동, z = −북 (Godot). 폴리곤은 구멍 없는 단순 다각형, (x, z) 평면에서 반시계.
+OSM에 없는 것(은행나무, 가로등, 빈 블록의 채움 건물)은 source "game"으로 표시한다.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+from pathlib import Path
+
+from shapely import affinity
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, shape
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+from shapely.validation import make_valid
+
+ROOT = Path(__file__).resolve().parents[2]
+OSM = ROOT / "data" / "osm"
+
+HEIGHT_DEFAULT = {"apartment": 45.0, "school": 15.0, "commercial": 9.0, "house": 7.0, "other": 6.0}
+KIND_OF = {"apartments": "apartment", "school": "school", "kindergarten": "school", "university": "school",
+           "commercial": "commercial", "retail": "commercial", "office": "commercial",
+           "house": "house", "detached": "house", "residential": "house", "semidetached_house": "house"}
+GREEN_KINDS = {"park", "garden", "grass", "village_green", "recreation_ground", "wood", "scrub"}
+DIRT_KINDS = {"pitch", "playground"}
+CHILDCARE = {"childcare", "kindergarten"}
+CROSSWALK_W = 4.0
+GINKGO_STEP = 7.5
+LAMP_STEP = 30.0
+SIDEWALK_W = 3.5
+
+
+# ---------- 코스 보조 ----------
+
+class CourseGeom:
+    def __init__(self, course: dict):
+        self.c = course
+        self.line = LineString(course["points"])
+
+    def pos(self, s: float, off: float = 0.0) -> tuple[float, float]:
+        s = min(max(s, 0.0), self.line.length)
+        p = self.line.interpolate(s)
+        fx, fz = self.fwd(s)
+        return (p.x - fz * off, p.y + fx * off)
+
+    def fwd(self, s: float) -> tuple[float, float]:
+        a = self.line.interpolate(max(0.0, s - 0.5))
+        b = self.line.interpolate(min(self.line.length, s + 0.5))
+        dx, dz = b.x - a.x, b.y - a.y
+        n = math.hypot(dx, dz) or 1.0
+        return (dx / n, dz / n)
+
+    def clear_of_lanes(self, p, s: float, margin: float = 0.6, window: float = 20.0) -> bool:
+        """p가 s 근처 플레이어 레인(보간 포함)에서 margin 이상 떨어져 있나 — 모퉁이 안쪽 확인용."""
+        t = max(0.0, s - window)
+        while t <= min(self.line.length, s + window):
+            e = self.cross(t)
+            for o in e["lanes"] + e.get("lanes_to", []):
+                if math.dist(p, self.pos(t, o)) < margin:
+                    return False
+            t += 0.5
+        return True
+
+    def cross(self, s: float) -> dict:
+        for e in self.c["cross"]:
+            if e["from"] <= s <= e["to"]:
+                return e
+        return self.c["cross"][-1]
+
+
+def _walk_sign(e: dict) -> float:
+    if e.get("sidewalk"):
+        return 1.0 if sum(e["sidewalk"]) > 0 else -1.0
+    return 1.0 if e["lanes"][0] > 0 else -1.0
+
+
+def _yaw_to(src, dst) -> float:
+    """Godot: 앞(+Z)이 dst를 보게 하는 Y 회전."""
+    return round(math.atan2(dst[0] - src[0], dst[1] - src[1]), 4)
+
+
+def _prop(kind, p, yaw, source, **extra) -> dict:
+    return {"kind": kind, "x": round(p[0], 3), "z": round(p[1], 3), "yaw": yaw, "source": source, **extra}
+
+
+def edge_offsets(e: dict) -> tuple[float, float]:
+    """(걷는 쪽 소품 오프셋, 반대쪽 소품 오프셋): 걷는 쪽은 인도 바깥 끝 너머, 반대쪽은 차도 가장자리 길가."""
+    w = _walk_sign(e)
+    half = e["road"][1] if e.get("road") else 1.5
+    walk_edge = max(abs(v) for v in e["sidewalk"]) if e.get("sidewalk") else half + 0.7
+    return (w * (walk_edge + 0.3), -w * (half + 0.6))
+
+
+# ---------- 소품 ----------
+
+def ginkgo_props(course: dict) -> list[dict]:
+    cg = CourseGeom(course)
+    out = []
+    for sec in course["sections"]:
+        if sec["type"] != "ginkgo":
+            continue
+        s = sec["from"] + 1.0
+        while s <= sec["to"] - 1.0 + 1e-9:
+            e = cg.cross(s)
+            if e.get("road"):
+                for off in edge_offsets(e):
+                    p = cg.pos(s, off)
+                    if cg.clear_of_lanes(p, s):
+                        out.append(_prop("ginkgo", p, round((s * 1.7) % (2 * math.pi), 3), "game"))
+            s += GINKGO_STEP
+    return out
+
+
+def signal_props(course: dict) -> list[dict]:
+    cg = CourseGeom(course)
+    out = []
+    for i, sec in enumerate(course["sections"]):
+        if sec["type"] != "crosswalk" or not sec.get("signal"):
+            continue
+        e = cg.cross(sec["from"] + 0.01)
+        if sec.get("switch") and e.get("road"):
+            a = 1.0 if e["lanes"][0] > 0 else -1.0
+            half = e["road"][1] + 0.4
+            # 출발 쪽 기둥은 횡단보도 뒤, 도착 쪽 기둥은 앞 → 기다리는 레인과 겹치지 않음
+            p1 = cg.pos(sec["to"] + 1.5, a * half)
+            p2 = cg.pos(sec["from"] - 1.5, -a * half)
+        else:
+            o = e["lanes"][0] + (1.0 if e["lanes"][0] > 0 else -1.0)
+            p1 = cg.pos(sec["from"] - 1.0, o)
+            p2 = cg.pos(sec["to"] + 1.0, o)
+        out.append(_prop("signal", p1, _yaw_to(p1, p2), "game", crosswalk=i))
+        out.append(_prop("signal", p2, _yaw_to(p2, p1), "game", crosswalk=i))
+    return out
+
+
+def lamp_props(course: dict, avoid: list[dict]) -> list[dict]:
+    cg = CourseGeom(course)
+    out = []
+    for sec in course["sections"]:
+        if sec["type"] != "street":
+            continue
+        s = sec["from"] + 5.0
+        while s <= sec["to"] - 5.0:
+            e = cg.cross(s)
+            if e.get("road") and e["road"][1] >= 3.5 and "lanes_to" not in e:
+                for off in edge_offsets(e):
+                    p = cg.pos(s, off)
+                    if cg.clear_of_lanes(p, s) and all(math.dist(p, (a["x"], a["z"])) > 4.0 for a in avoid):
+                        out.append(_prop("lamp", p, _yaw_to(p, cg.pos(s, 0.0)), "game"))
+            s += LAMP_STEP
+    return out
+
+
+# ---------- 건물 ----------
+
+def building_height(props: dict) -> tuple[float, str, bool]:
+    kind = KIND_OF.get(props.get("building"), "other")
+    try:
+        return float(str(props["height"]).split()[0]), kind, False
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        return float(props["building:levels"]) * 3.0, kind, False
+    except (KeyError, TypeError, ValueError):
+        pass
+    return HEIGHT_DEFAULT[kind], kind, True
+
+
+def building_records(features: list[dict]) -> list[dict]:
+    out = []
+    for f in features:
+        p = f["properties"]
+        if p.get("amenity") in CHILDCARE:
+            continue  # 도착 어린이집은 Godot에서 따로 세운다
+        h, kind, est = building_height(p)
+        out.append({"geom": shape(f["geometry"]), "height": h, "kind": kind, "estimated": est, "source": "osm"})
+    return out
+
+
+def walking_corridor(course: dict, margin: float = 1.0, step: float = 0.5):
+    """플레이어 레인(보간 포함)이 지나는 띠 + margin."""
+    cg = CourseGeom(course)
+    pts = []
+    s = 0.0
+    while s <= cg.line.length:
+        e = cg.cross(s)
+        span = e["to"] - e["from"]
+        t = (s - e["from"]) / span if span > 0 else 0.0
+        for i, o in enumerate(e["lanes"]):
+            if e.get("lanes_to"):
+                o = o + (e["lanes_to"][i] - o) * min(max(t, 0.0), 1.0)
+            pts.append(cg.pos(s, o))
+        s += step
+    from shapely.geometry import MultiPoint
+    return MultiPoint(pts).buffer(margin)
+
+
+def clip_buildings(records: list[dict], corridor) -> list[dict]:
+    """추정 도로 폭 때문에 걷는 길에 걸친 실제 건물은 그 부분만 잘라낸다 (clipped: true)."""
+    out = []
+    for r in records:
+        g = r["geom"]
+        if g.intersects(corridor):
+            g = g.difference(corridor)
+            if g.is_empty:
+                continue
+            r = {**r, "geom": g, "clipped": True}
+        out.append(r)
+    return out
+
+
+def filler_buildings(course: dict, blocked: list, seed: int = 7, rows: int = 2, step: float = 14.0) -> list[dict]:
+    """OSM에 건물이 비어 있는 길가 블록을 낮은 빌라로 채운다 (source: game, estimated)."""
+    rng = random.Random(seed)
+    cg = CourseGeom(course)
+    block = unary_union(blocked) if blocked else Polygon()
+    placed: list[Polygon] = []
+    out = []
+    s = 4.0
+    while s < cg.line.length - 4.0:
+        e = cg.cross(s)
+        fx, fz = cg.fwd(s)
+        ang = math.degrees(math.atan2(fz, fx))
+        half = e["road"][1] if e.get("road") else 1.5
+        for side in (-1.0, 1.0):
+            walk = e.get("sidewalk") and (sum(e["sidewalk"]) > 0) == (side > 0)
+            base = max(abs(v) for v in e["sidewalk"]) if walk else half + (SIDEWALK_W if half >= 3.5 else 0.5)
+            off = base + 1.5
+            for _ in range(rows):
+                wid, dep = rng.uniform(8.0, 12.0), rng.uniform(8.0, 13.0)
+                c = cg.pos(s, side * (off + dep / 2))
+                poly = affinity.rotate(box(-wid / 2, -dep / 2, wid / 2, dep / 2), ang, origin=(0, 0))
+                poly = affinity.translate(poly, c[0], c[1])
+                if not poly.intersects(block) and all(not poly.intersects(q.buffer(1.0)) for q in placed):
+                    placed.append(poly)
+                    poly = orient(poly, 1.0)
+                    out.append({"poly": [[round(x, 3), round(z, 3)] for x, z in list(poly.exterior.coords)[:-1]],
+                                "height": round(rng.choice([9.0, 12.0, 12.0, 15.0]), 1), "kind": "house",
+                                "estimated": True, "source": "game"})
+                off += dep + 3.0
+        s += step
+    return out
+
+
+# ---------- 폴리곤 정리 / 청크 ----------
+
+def _polys(g) -> list[Polygon]:
+    if g.is_empty:
+        return []
+    if isinstance(g, Polygon):
+        return [g]
+    if isinstance(g, MultiPolygon):
+        return list(g.geoms)
+    return [p for p in getattr(g, "geoms", []) if isinstance(p, Polygon)]
+
+
+def split_holes(poly: Polygon) -> list[Polygon]:
+    if not poly.interiors:
+        return [poly]
+    cx = Polygon(poly.interiors[0]).centroid.x
+    minx, miny, maxx, maxy = poly.bounds
+    out = []
+    for half in (box(minx - 1, miny - 1, cx, maxy + 1), box(cx, miny - 1, maxx + 1, maxy + 1)):
+        for p in _polys(poly.intersection(half)):
+            if p.area > 1e-6:
+                out.extend(split_holes(p))
+    return out
+
+
+def _ring(p: Polygon) -> list[list[float]]:
+    """단순·반시계·유효한 링 (소수 셋째 자리). 반올림으로 생긴 자기 교차는 고쳐서 다시 반올림."""
+    q = p.simplify(0.05)
+    if not (isinstance(q, Polygon) and q.is_valid and not q.is_empty):
+        q = p
+    for _ in range(4):
+        q = orient(q, 1.0)
+        coords = [[round(x, 3), round(z, 3)] for x, z in list(q.exterior.coords)[:-1]]
+        r = Polygon(coords)
+        if r.is_valid:
+            return coords
+        q = max(_polys(make_valid(r).buffer(0)), key=lambda g: g.area)
+        q = Polygon(q.exterior)
+    return coords
+
+
+def build_chunks(layers: dict, buildings: list[dict], route: LineString, size: float = 100.0,
+                 grid: float = 25.0) -> list[dict]:
+    n_chunks = int(route.length // size) + 1
+    cid = lambda g: min(int(route.project(g.representative_point()) // size), n_chunks - 1)  # noqa: E731
+    chunks: dict[int, dict] = {}
+
+    def chunk(i):
+        if i not in chunks:
+            c = route.interpolate(min(i * size + size / 2, route.length))
+            chunks[i] = {"id": i, "center": [round(c.x, 2), round(c.y, 2)],
+                         "layers": {**{k: [] for k in layers}, "buildings": []}}
+        return chunks[i]
+
+    for name, geoms in layers.items():
+        merged = unary_union([g for g in geoms if not g.is_empty])
+        if merged.is_empty:
+            continue
+        minx, miny, maxx, maxy = merged.bounds
+        per: dict[int, list] = {}
+        x = minx
+        while x < maxx:
+            z = miny
+            while z < maxy:
+                piece = merged.intersection(box(x, z, x + grid, z + grid))
+                for p in _polys(piece):
+                    if p.area > 1e-4:
+                        per.setdefault(cid(p), []).append(p)
+                z += grid
+            x += grid
+        for i, ps in per.items():
+            out = chunk(i)["layers"].setdefault(name, [])
+            for p in _polys(unary_union(ps)):
+                out.extend(_ring(q) for q in split_holes(p) if q.area > 1e-4)
+    for b in buildings:
+        g = b["geom"] if "geom" in b else Polygon(b["poly"])
+        for p in _polys(g):
+            for q in split_holes(p):
+                chunk(cid(q))["layers"].setdefault("buildings", []).append(
+                    {"poly": _ring(q), "height": b["height"], "kind": b["kind"],
+                     "estimated": b["estimated"], "source": b.get("source", "osm"),
+                     **({"clipped": True} if b.get("clipped") else {})})
+    return [chunks[i] for i in sorted(chunks)]
+
+
+# ---------- 실행 ----------
+
+def _load(name):
+    p = OSM / f"{name}.geojson"
+    return json.loads(p.read_text())["features"] if p.exists() else []
+
+
+def crosswalk_stripes(course: dict) -> list[Polygon]:
+    cg = CourseGeom(course)
+    out = []
+    for sec in course["sections"]:
+        if sec["type"] != "crosswalk":
+            continue
+        e = cg.cross(sec["from"] + 0.01)
+        if sec.get("switch") and e.get("road"):
+            mid = (sec["from"] + sec["to"]) / 2
+            half = e["road"][1]
+            o = -half + 0.5
+            while o <= half - 0.5 + 1e-9:
+                a, b = cg.pos(mid - CROSSWALK_W / 2, o), cg.pos(mid + CROSSWALK_W / 2, o)
+                out.append(LineString([a, b]).buffer(0.25, cap_style="flat"))
+                o += 1.0
+        else:
+            center = sum(e["lanes"]) / len(e["lanes"])
+            s = sec["from"] + 0.5
+            while s <= sec["to"] - 0.25:
+                a, b = cg.pos(s, center - CROSSWALK_W / 2), cg.pos(s, center + CROSSWALK_W / 2)
+                out.append(LineString([a, b]).buffer(0.25, cap_style="flat"))
+                s += 1.0
+    return out
+
+
+def main() -> None:
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from build_course import BIG_ROADS, road_width
+
+    course = json.loads((ROOT / "data" / "course.json").read_text())
+    route = LineString(course["points"])
+    extent = route.buffer(100.0)
+
+    road_geoms, walk_geoms, marks = [], [], []
+    for f in _load("roads"):
+        line = shape(f["geometry"])
+        w = road_width(f["properties"], [], "")
+        road_geoms.append(line.buffer(w / 2, cap_style="flat", join_style="round"))
+        if f["properties"].get("highway") in BIG_ROADS:
+            walk_geoms.append(line.buffer(w / 2 + SIDEWALK_W, cap_style="flat"))
+            marks.append(line.buffer(0.1, cap_style="flat"))
+    for f in _load("sidewalks"):
+        walk_geoms.append(shape(f["geometry"]).buffer(1.0, cap_style="flat"))
+    road = unary_union(road_geoms).intersection(extent)
+    stripes = unary_union(crosswalk_stripes(course))
+    walk = unary_union(walk_geoms).intersection(extent).difference(road)
+    curb = walk.intersection(road.buffer(0.2))
+    walk = walk.difference(curb)
+    marking = unary_union(marks).intersection(road).difference(stripes.buffer(1.5))
+
+    areas = _load("areas")
+    green = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in GREEN_KINDS
+                         and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")])
+    green = green.intersection(extent).difference(road.union(walk).union(curb))
+    dirt = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in DIRT_KINDS])
+    dirt = dirt.intersection(extent).difference(road.union(walk).union(curb))
+    ground = extent.difference(unary_union([road, walk, curb, green, dirt]))
+
+    bfeats = _load("buildings")
+    osm_bld = clip_buildings(building_records(bfeats), walking_corridor(course, margin=1.0))
+    kid_geoms = [shape(f["geometry"]) for f in bfeats if f["properties"].get("amenity") in CHILDCARE]
+    school_like = [shape(a["geometry"]) for a in areas if a["properties"].get("kind") in ("school", *GREEN_KINDS, *DIRT_KINDS)
+                   and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")]
+    blocked = ([road.buffer(1.0), walk.buffer(1.0)] + [b["geom"].buffer(2.0) for b in osm_bld]
+               + [g.buffer(15.0) for g in kid_geoms] + school_like + [extent.exterior.buffer(5.0)])
+    fill = [b for b in filler_buildings(course, blocked) if extent.contains(Polygon(b["poly"]))]
+
+    layers = {"road": [road], "sidewalk": [walk], "curb": [curb], "crosswalk_stripe": [stripes],
+              "marking": [marking], "green": [green], "dirt": [dirt], "ground": [ground]}
+    chunks = build_chunks(layers, osm_bld + fill, route)
+    (OSM / "mesh_input.json").write_text(json.dumps({"chunks": chunks, "source": course["source"]},
+                                                    ensure_ascii=False, separators=(",", ":")))
+
+    sig = signal_props(course)
+    gk = ginkgo_props(course)
+    props = gk + sig + lamp_props(course, sig + gk)
+    (ROOT / "data" / "props.json").write_text(json.dumps(props, ensure_ascii=False, separators=(",", ":")))
+    n_b = sum(len(c["layers"].get("buildings", [])) for c in chunks)
+    print(json.dumps({"chunks": len(chunks), "buildings": n_b, "osm_buildings": len(osm_bld), "filler": len(fill),
+                      "clipped": sum(1 for b in osm_bld if b.get("clipped")),
+                      "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp")},
+                      "stripes": len(crosswalk_stripes(course))}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -8,15 +8,17 @@ const MAIN_RATIO := 2.0 / 3.0  # 메인 화면이 차지하는 가로 비율
 const GAP := 4
 ## 앞에서: 플레이어 앞 4.5m, 약간 오른쪽 위에서 아빠·유모차를 바라봄
 const FRONT_OFFSET := Vector3(1.0, 1.6, -4.5)
-## 차도에서: 두 차선 사이(x=6, 차가 지나가지 않는 곳)에서 인도를 바라봄
+## 차도에서: 두 차선 사이(차가 지나가지 않는 곳)에서 인도를 바라봄. x는 매 프레임 차도 중앙으로 갱신
 const ROAD_OFFSET := Vector3(6.0, 1.4, -0.5)
 
 var front_cam: Camera3D
 var road_cam: Camera3D
+var _target: Node3D
 
 
 func setup(main_cam: Camera3D, target: Node3D) -> void:
 	layer = -1
+	_target = target
 
 	var bg := ColorRect.new()
 	bg.color = Color(0.15, 0.12, 0.1)
@@ -44,6 +46,21 @@ func setup(main_cam: Camera3D, target: Node3D) -> void:
 	main_cam.current = true
 	front_cam = _make_cam(front_vp, target, FRONT_OFFSET, false, 55.0)
 	road_cam = _make_cam(road_vp, target, ROAD_OFFSET, true, 38.0)  # 멀리 있으니 좁은 화각으로 당겨 봄
+
+
+func _process(_delta: float) -> void:
+	if road_cam == null or _target == null:
+		return
+	road_cam.offset.x = road_side(_target.course.cross_at(_target.s))
+
+
+## 차도 카메라의 옆 위치: 차도 중앙, 차도가 없으면 차도 쪽 레인 바깥
+static func road_side(cross: Dictionary) -> float:
+	var road = cross.get("road")
+	if road != null:
+		return (road[0] + road[1]) / 2.0
+	var lanes: Array = cross.lanes
+	return lanes[3] + (2.5 if lanes[3] >= lanes[0] else -2.5)
 
 
 func _viewport_box(parent: Control, ratio: float, caption: String, listener: bool) -> SubViewport:

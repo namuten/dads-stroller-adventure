@@ -1,5 +1,6 @@
 extends Node3D
-## obstacle_plan 계획대로 인도 장애물을 배치하고, 인도 양쪽에 은행나무를 심는다.
+## obstacle_plan 계획대로 인도 장애물을 배치하고, 은행나무를 심는다.
+## 장애물은 은행나무 구간(course의 ginkgo 섹션)에만 둔다. 지도 코스면 나무는 props.json의 ginkgo 위치.
 
 const Plan = preload("res://scripts/obstacle_plan.gd")
 const LaneLogic = preload("res://scripts/lane_logic.gd")
@@ -8,32 +9,67 @@ const M = preload("res://scripts/mesh_util.gd")
 const Obstacle = preload("res://scripts/obstacle.gd")
 const FallingFruit = preload("res://scripts/falling_fruit.gd")
 const ModelLoader = preload("res://scripts/model_loader.gd")
+const Course = preload("res://scripts/course.gd")
+const Props = preload("res://scripts/props.gd")
 
 const TREE_SPACING := 15.0
 const TREE_X_CURB := 1.2
 const TREE_X_WALL := -4.0
+const MIN_SECTION := 40.0   # 이보다 짧은 은행나무 구간엔 장애물 없음 (횡단보도 사이 짧은 조각)
+const MAP_TREE_SCALE := 1.8  # 실제 가로수 크기(약 8m)에 맞춤
+const MAP_TREE_Y := 0.12
 
 @export var player_path: NodePath
 @export var plan_seed := 20261209
 
+## 전체 장애물 줄(거리 순). 자동 조종이 쓴다
 var plan: Array = []
+## main이 주입 (없으면 직선)
+var course = null
+var _tree_scale := 1.0
 
 
 func _ready() -> void:
+	_build.call_deferred()
+
+
+func _build() -> void:
 	var player: Node3D = get_node(player_path)
-	plan = Plan.generate(plan_seed, World.COURSE_LENGTH)
+	if course == null:
+		course = Course.straight()
+	plan = []
+	var sections: Array = course.sections_of("ginkgo")
+	for i in sections.size():
+		var sec: Dictionary = sections[i]
+		var length: float = sec.to - sec.from
+		if course.is_map and length < MIN_SECTION:
+			continue
+		var m: Vector2 = Plan.margins_for(length)
+		var rows: Array = Plan.generate(plan_seed + i, length, m.x, m.y) if course.is_map else Plan.generate(plan_seed, length)
+		for row in rows:
+			row["distance"] += sec.from
+			plan.append(row)
 	for row in plan:
+		var d: float = row["distance"]
 		for it in row["items"]:
-			var pos := Vector3(LaneLogic.lane_to_x(it["lane"]), World.SIDEWALK_Y, -row["distance"])
+			var off: float = course.lane_offset_at(d, it["lane"])
+			var pos: Vector3 = course.position_at(d, off) + Vector3(0, course.ground_y(d, off), 0)
 			if it["kind"] == "falling_fruit":
 				var ff := FallingFruit.new()
-				ff.setup(pos, player)
+				ff.setup(pos, player, d)
 				add_child(ff)
 			else:
 				var ob := Obstacle.new()
-				ob.setup(it["kind"], pos, row["distance"])
+				ob.setup(it["kind"], pos, d)
 				add_child(ob)
-	_plant_trees()
+				ob.basis = course.basis_at(d)
+	if course.is_map:
+		_tree_scale = MAP_TREE_SCALE
+		for p in Props.load_props():
+			if p.kind == "ginkgo":
+				_ginkgo_tree(Vector3(p.x, MAP_TREE_Y, p.z), absf(p.x * 7.0 + p.z))
+	else:
+		_plant_trees()
 
 
 func _plant_trees() -> void:
@@ -58,7 +94,7 @@ func _ginkgo_tree(pos: Vector3, seed_value: float) -> void:
 	var glb := ModelLoader.instance("GinkgoTree")
 	if glb:
 		glb.rotation.y = rng.randf() * TAU
-		glb.scale = Vector3.ONE * rng.randf_range(0.85, 1.05)
+		glb.scale = Vector3.ONE * rng.randf_range(0.85, 1.05) * _tree_scale
 		tree.add_child(glb)
 	else:
 		_placeholder_tree(tree, rng, yellows)
