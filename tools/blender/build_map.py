@@ -28,15 +28,19 @@ COLORS = {
     "Bld_apartment": (0.89, 0.86, 0.80), "Bld_school": (0.86, 0.72, 0.56), "Bld_commercial": (0.78, 0.81, 0.83),
     "Bld_house": (0.84, 0.76, 0.69), "Bld_other": (0.80, 0.78, 0.74), "Roof": (0.50, 0.52, 0.55),
     "WindowBand": (0.33, 0.44, 0.54),
+    "Bld_elementary": (0.95, 0.91, 0.80), "WindowSchool": (0.30, 0.52, 0.42), "Fence": (0.22, 0.42, 0.30), "FenceBase": (0.72, 0.70, 0.66),
 }
 # 층(레이어) → (재질, 바닥 높이, 윗면 높이). 바닥 == 윗면이면 판, 다르면 벽까지 압출
 LAYERS = {
     "ground": ("Ground", 0.0, 0.02), "dirt": ("Dirt", 0.0, 0.03), "road": ("Asphalt", 0.0, 0.0),
-    "marking": ("Marking", 0.01, 0.01), "crosswalk_stripe": ("Stripe", 0.01, 0.01),
+    "marking": ("Marking", 0.03, 0.03), "crosswalk_stripe": ("Stripe", 0.03, 0.03),
     "sidewalk": ("Paving", 0.0, 0.15), "curb": ("Curb", 0.0, 0.2), "green": ("Grass", 0.0, 0.12),
+    "fence": ("FenceBase", 0.0, 0.5),  # 학교 담장 아래 콘크리트 턱 (위 철망은 FENCE_MESH)
 }
+FENCE_MESH = ("Fence", 0.5, 1.8)  # 담장 위 철망 — Godot에서 반투명으로 바꿈
 FLOOR = 3.0
-WINDOW_KINDS = {"apartment", "commercial", "house"}
+WINDOW_KINDS = {"apartment", "commercial", "house", "elementary"}
+WINDOW_MAT = {"elementary": "WindowSchool"}  # 초등학교는 초록 창틀
 
 
 def reset():
@@ -79,7 +83,7 @@ class ChunkMesh:
         if f is not None and len(ring) > 4:
             bmesh.ops.triangulate(self.bm, faces=[f], quad_method="BEAUTY", ngon_method="BEAUTY")
 
-    def walls(self, ring, z0, z1, mat, window=False):
+    def walls(self, ring, z0, z1, mat, window=False, window_mat="WindowBand"):
         n = len(ring)
         for i in range(n):
             a, b = ring[i], ring[(i + 1) % n]
@@ -93,7 +97,7 @@ class ChunkMesh:
                 z = z0
                 while z + FLOOR <= z1 + 1e-6:
                     levels += [z + 1.0, z + 2.2, z + FLOOR]
-                    mats += [mat, "WindowBand", mat]
+                    mats += [mat, window_mat, mat]
                     z += FLOOR
                 if levels[-1] < z1 - 1e-6:
                     levels.append(z1)
@@ -130,13 +134,18 @@ def build_chunk(chunk):
             cm.flat(r, z1, mat)
             if z1 > z0:
                 cm.walls(r, z0, z1, mat)
+            if layer == "fence":
+                fm, f0, f1 = FENCE_MESH
+                cm.walls(r, f0, f1, fm)
+                cm.flat(r, f1, fm)
     for b in chunk["layers"].get("buildings", []):
         r = to_blender(b["poly"])
         if len(r) < 3:
             continue
         mat = f"Bld_{b['kind']}"
         h = float(b["height"])
-        cm.walls(r, 0.0, h, mat, window=b["kind"] in WINDOW_KINDS and h >= 9.0)
+        cm.walls(r, 0.0, h, mat, window=b["kind"] in WINDOW_KINDS and h >= 9.0,
+                 window_mat=WINDOW_MAT.get(b["kind"], "WindowBand"))
         # 지붕 띠: 0.3m 난간 + 지붕면
         cm.walls(r, h, h + 0.3, "Roof")
         cm.flat(r, h + 0.3, "Roof")

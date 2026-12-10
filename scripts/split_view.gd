@@ -1,22 +1,23 @@
 extends CanvasLayer
-## 3분할 화면: 왼쪽(2/3) 메인 카메라 | 오른쪽 위 "앞에서" | 오른쪽 아래 "차도에서".
+## 3분할 화면: 왼쪽(2/3) 메인 카메라 | 오른쪽 위 "앞에서" | 오른쪽 아래 지도(현재 위치).
+## (예전 "차도에서" 카메라 자리를 지도로 바꿈 — 사용자 요청 2026-12-10)
 ## 세 SubViewport 모두 같은 3D 월드를 렌더링한다. HUD/UI(CanvasLayer 1)는 그 위에 그려진다.
 
 const CameraFollow = preload("res://scripts/camera_follow.gd")
+const Minimap = preload("res://scripts/minimap.gd")
 
 const MAIN_RATIO := 2.0 / 3.0  # 메인 화면이 차지하는 가로 비율
 const GAP := 4
 ## 앞에서: 플레이어 앞 4.5m, 약간 오른쪽 위에서 아빠·유모차를 바라봄
 const FRONT_OFFSET := Vector3(1.0, 1.6, -4.5)
-## 차도에서: 두 차선 사이(차가 지나가지 않는 곳)에서 인도를 바라봄. x는 매 프레임 차도 중앙으로 갱신
-const ROAD_OFFSET := Vector3(6.0, 1.4, -0.5)
 
 var front_cam: Camera3D
-var road_cam: Camera3D
+var road_cam: Camera3D  # 지도로 바꿔서 이제 null
+var minimap: Control
 var _target: Node3D
 
 
-func setup(main_cam: Camera3D, target: Node3D) -> void:
+func setup(main_cam: Camera3D, target: Node3D, course = null, crosswalks: Array = []) -> void:
 	layer = -1
 	_target = target
 
@@ -40,12 +41,19 @@ func setup(main_cam: Camera3D, target: Node3D) -> void:
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(column)
 	var front_vp := _viewport_box(column, 1.0, "앞에서", false)
-	var road_vp := _viewport_box(column, 1.0, "차도에서", false)
+	var map_box := Control.new()
+	map_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(map_box)
+	minimap = Minimap.new()
+	minimap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_box.add_child(minimap)
+	minimap.setup(course if course != null else target.course, target, crosswalks)
 
 	main_cam.reparent(main_vp)
 	main_cam.current = true
 	front_cam = _make_cam(front_vp, target, FRONT_OFFSET, false, 55.0)
-	road_cam = _make_cam(road_vp, target, ROAD_OFFSET, true, 38.0)  # 멀리 있으니 좁은 화각으로 당겨 봄
 
 
 func _process(_delta: float) -> void:

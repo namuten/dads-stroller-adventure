@@ -57,3 +57,17 @@ static func next_speed(v: float, accel: float, dt: float, allow_stop: bool) -> f
 			return minf(v2, MAX_SPEED)
 		return minf(maxf(v2, v + ACCELERATION * dt), MIN_SPEED)
 	return clampf(v2, MIN_SPEED, MAX_SPEED)
+
+
+## 횡단보도 건너기 한 걸음: 옆으로 step만큼 target 쪽으로 걷고, s는 진행 비율만큼 [from, to] 안에서 나아간다.
+## 반환 Vector2(s, lateral)
+static func crossing_step(lateral: float, start_lat: float, target_lat: float, from: float, to: float, step: float) -> Vector2:
+	var lat := move_toward(lateral, target_lat, step)
+	var span := target_lat - start_lat
+	var p := clampf((lat - start_lat) / span, 0.0, 1.0) if absf(span) > 1e-4 else 1.0
+	return Vector2(from + (to - from) * p, lat)
+
+
+## 길 기준 움직임(옆 d_lat, 앞 d_s) → 몸을 돌릴 Y 회전 (오른쪽이 음수)
+static func crossing_yaw(d_lat: float, d_s: float) -> float:
+	return -atan2(d_lat, d_s)

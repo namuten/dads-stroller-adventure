@@ -1,7 +1,7 @@
 import math
 
 import pytest
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 from mesh_input import (building_height, build_chunks, filler_buildings, ginkgo_props, signal_props,
                         split_holes)
@@ -147,3 +147,68 @@ def test_buildings_clipped_off_walking_corridor():
     assert len(out) == 2
     assert not out[0]["geom"].intersects(corridor.buffer(-0.01))
     assert out[0]["clipped"] is True and "clipped" not in out[1]
+
+
+# ---------- 간판 / 학교 ----------
+
+def _poi(name, x, z, **tags):
+    return {"geometry": {"type": "Point", "coordinates": [x, z]}, "properties": {"name": name, **tags}}
+
+
+def test_sign_on_facade_facing_route():
+    from mesh_input import poi_signs
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    bld = [box(10, -60, 20, -40)]
+    signs = poi_signs([_poi("CU", 15, -50, shop="convenience")], bld, course)
+    assert len(signs) == 1
+    sg = signs[0]
+    assert sg["kind"] == "sign" and sg["text"] == "CU" and sg["cat"] == "mart" and sg["source"] == "osm"
+    assert sg["x"] == pytest.approx(9.85, abs=0.05) and sg["z"] == pytest.approx(-50, abs=0.5)
+    assert sg["yaw"] == pytest.approx(-math.pi / 2, abs=0.05)   # 서쪽(길) 쪽을 봄
+    assert sg["pole"] is False
+
+
+def test_sign_without_building_stands_on_pole():
+    from mesh_input import poi_signs
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    signs = poi_signs([_poi("논골집", 14, -80, amenity="restaurant")], [], course)
+    assert signs[0]["pole"] is True and signs[0]["cat"] == "food"
+
+
+def test_signs_dedupe_and_skip_non_shops():
+    from mesh_input import poi_signs
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    pois = [_poi("헤어드로잉", 15, -50, shop="hairdresser"), _poi("헤어드로잉", 16, -52, shop="hairdresser"),
+            _poi("서울포이초등학교", 30, -100, amenity="school"), _poi("정문 앞", 12, -10, amenity="bicycle_rental"),
+            _poi("먼가게", 200, -50, shop="bakery")]
+    signs = poi_signs(pois, [box(10, -60, 20, -40)], course)
+    assert [s["text"] for s in signs] == ["헤어드로잉"]
+
+
+def test_signs_on_same_facade_do_not_overlap():
+    from mesh_input import poi_signs
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    pois = [_poi("가게하나", 15, -50, shop="bakery"), _poi("가게둘", 15, -50.5, shop="bakery")]
+    a, b = poi_signs(pois, [box(10, -60, 20, -40)], course)
+    assert math.dist((a["x"], a["z"]), (b["x"], b["z"])) >= (a["w"] + b["w"]) / 2
+
+
+def test_elementary_school_style():
+    from mesh_input import style_school
+    school = box(0, -100, 100, 0)
+    recs = [{"geom": box(10, -30, 60, -15), "height": 15.0, "kind": "school", "estimated": True, "source": "osm"},
+            {"geom": box(200, -30, 220, -15), "height": 15.0, "kind": "school", "estimated": True, "source": "osm"}]
+    out = style_school(recs, school)
+    assert out[0]["kind"] == "elementary" and out[0]["height"] == 14.0
+    assert out[1]["kind"] == "school"
+
+
+def test_school_fence_has_gate_gap():
+    from mesh_input import school_fence
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    school = box(-40, -200, -12, -60)       # 길 왼쪽, 가장자리 x=-12
+    fence, gate = school_fence(school, course, gate_s=130.0, gap=6.0)
+    assert gate["x"] == pytest.approx(-12.0, abs=0.1) and gate["z"] == pytest.approx(-130.0, abs=0.5)
+    near_gate = Point(gate["x"], gate["z"]).buffer(2.9)
+    assert all(not f.intersects(near_gate) for f in fence)
+    assert sum(f.length for f in fence) > 100.0                  # 길 쪽 담장 대부분

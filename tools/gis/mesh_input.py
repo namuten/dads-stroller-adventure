@@ -154,6 +154,108 @@ def lamp_props(course: dict, avoid: list[dict]) -> list[dict]:
     return out
 
 
+# ---------- 간판 ----------
+
+SIGN_CATS = {
+    "mart": {"convenience", "supermarket", "grocery", "department_store", "greengrocer", "butcher"},
+    "food": {"restaurant", "fast_food", "cafe", "bar", "pub", "ice_cream", "bakery", "coffee"},
+    "beauty": {"hairdresser", "beauty", "nail_salon", "cosmetics"},
+    "church": {"place_of_worship"},
+    "public": {"fire_station", "police", "post_office", "library", "community_centre"},
+    "health": {"pharmacy", "clinic", "dentist", "doctors", "hospital"},
+}
+SIGN_SKIP = {"school", "kindergarten", "childcare", "bicycle_rental", "parking", "fuel"}
+SIGN_MAX_DIST = 50.0   # 길에서 이보다 먼 가게는 간판 안 붙임
+SIGN_BUILDING = 12.0   # 이 안에 건물이 있으면 그 벽에 붙임
+SIGN_H = 3.2           # 1층 간판 높이 (m)
+
+
+def _sign_cat(p: dict) -> str | None:
+    vals = {p.get(k) for k in ("shop", "amenity", "office", "healthcare", "craft", "leisure") if p.get(k)}
+    if vals & SIGN_SKIP:
+        return None
+    for cat, keys in SIGN_CATS.items():
+        if vals & keys:
+            return cat
+    return "etc"
+
+
+def _sign_width(text: str) -> float:
+    return round(min(6.0, max(1.8, 0.45 * len(text) + 0.8)), 2)
+
+
+def poi_signs(pois: list[dict], buildings: list, course: dict) -> list[dict]:
+    """가게(OSM 이름 있는 POI)마다 간판: 가까운 건물의 길 쪽 벽에, 없으면 기둥 간판."""
+    cg = CourseGeom(course)
+    out: list[dict] = []
+    seen: list[tuple[str, tuple]] = []
+    for f in pois:
+        p = f["properties"]
+        name = (p.get("name") or "").strip()
+        cat = _sign_cat(p)
+        if not name or cat is None:
+            continue
+        pt = shape(f["geometry"])
+        pt = pt if pt.geom_type == "Point" else pt.representative_point()
+        if cg.line.distance(pt) > SIGN_MAX_DIST:
+            continue
+        if any(n == name and math.dist(xy, (pt.x, pt.y)) < 10.0 for n, xy in seen):
+            continue
+        seen.append((name, (pt.x, pt.y)))
+        q = cg.line.interpolate(cg.line.project(pt))
+        w = _sign_width(name)
+        near = sorted((b for b in buildings if b.distance(pt) <= SIGN_BUILDING), key=lambda b: b.distance(pt))
+        if near:
+            ring = near[0].exterior
+            d = ring.project(q)
+            for _ in range(8):  # 같은 벽의 다른 간판과 겹치면 벽을 따라 옮긴다
+                e = ring.interpolate(d)
+                if all(math.dist((e.x, e.y), (o["x"], o["z"])) >= (w + o["w"]) / 2 + 0.3 for o in out):
+                    break
+                d = (d + w * 0.6 + 0.3) % ring.length
+            # 바깥쪽(길 쪽) 법선: 벽 방향에 수직, 길 쪽을 향하게
+            a, b = ring.interpolate(max(0.0, d - 0.3)), ring.interpolate(min(ring.length, d + 0.3))
+            tx, tz = b.x - a.x, b.y - a.y
+            n = math.hypot(tx, tz) or 1.0
+            nx, nz = -tz / n, tx / n
+            if (q.x - e.x) * nx + (q.y - e.y) * nz < 0:
+                nx, nz = -nx, -nz
+            pos = (e.x + nx * 0.15, e.y + nz * 0.15)
+            out.append({"kind": "sign", "text": name, "cat": cat, "x": round(pos[0], 3), "z": round(pos[1], 3),
+                        "yaw": round(math.atan2(nx, nz), 4), "h": SIGN_H, "w": w, "pole": False, "source": "osm"})
+        else:
+            out.append({"kind": "sign", "text": name, "cat": cat, "x": round(pt.x, 3), "z": round(pt.y, 3),
+                        "yaw": _yaw_to((pt.x, pt.y), (q.x, q.y)), "h": 2.6, "w": w, "pole": True, "source": "osm"})
+    return out
+
+
+# ---------- 학교 ----------
+
+ELEMENTARY_H = 14.0  # 4층
+
+
+def style_school(records: list[dict], school_poly) -> list[dict]:
+    """초등학교 부지 안 건물 → kind "elementary"(크림색 벽·초록 창틀), 높이 태그 없으면 4층."""
+    out = []
+    for r in records:
+        if school_poly is not None and r["geom"].representative_point().within(school_poly):
+            r = {**r, "kind": "elementary", "height": ELEMENTARY_H if r["estimated"] else r["height"]}
+        out.append(r)
+    return out
+
+
+def school_fence(school_poly, course: dict, gate_s: float, gap: float = 6.0, reach: float = 25.0):
+    """길에서 reach 안의 학교 경계 = 담장(선 목록), gate_s에서 가장 가까운 경계점 = 교문(gap만큼 비움)."""
+    cg = CourseGeom(course)
+    ring = school_poly.exterior
+    g = cg.pos(gate_s)
+    e = ring.interpolate(ring.project(Point(g)))
+    fence_geom = ring.intersection(cg.line.buffer(reach)).difference(e.buffer(gap / 2))
+    fence = [ln for ln in getattr(fence_geom, "geoms", [fence_geom]) if ln.geom_type == "LineString" and ln.length > 0.5]
+    gate = {"x": round(e.x, 3), "z": round(e.y, 3), "yaw": _yaw_to((e.x, e.y), g), "w": gap}
+    return fence, gate
+
+
 # ---------- 건물 ----------
 
 def building_height(props: dict) -> tuple[float, str, bool]:
@@ -365,19 +467,24 @@ def crosswalk_stripes(course: dict) -> list[Polygon]:
 def main() -> None:
     import sys
     sys.path.insert(0, str(Path(__file__).parent))
-    from build_course import BIG_ROADS, road_width
+    from build_course import BIG_ROADS, SIDEWALK_ROADS, road_width
 
     course = json.loads((ROOT / "data" / "course.json").read_text())
     route = LineString(course["points"])
     extent = route.buffer(100.0)
 
     road_geoms, walk_geoms, marks = [], [], []
+    route_buf = route.buffer(2.0)
     for f in _load("roads"):
         line = shape(f["geometry"])
         w = road_width(f["properties"], [], "")
         road_geoms.append(line.buffer(w / 2, cap_style="flat", join_style="round"))
-        if f["properties"].get("highway") in BIG_ROADS:
+        hw = f["properties"].get("highway")
+        # 간선도로 + 등원길이 따라 걷는 골목에는 인도 (게임 코스와 같은 규칙)
+        on_route = line.intersection(route_buf).length >= 8.0
+        if hw in BIG_ROADS or (on_route and hw in SIDEWALK_ROADS):
             walk_geoms.append(line.buffer(w / 2 + SIDEWALK_W, cap_style="flat"))
+        if hw in BIG_ROADS:
             marks.append(line.buffer(0.1, cap_style="flat"))
     for f in _load("sidewalks"):
         walk_geoms.append(shape(f["geometry"]).buffer(1.0, cap_style="flat"))
@@ -397,7 +504,9 @@ def main() -> None:
     ground = extent.difference(unary_union([road, walk, curb, green, dirt]))
 
     bfeats = _load("buildings")
-    osm_bld = clip_buildings(building_records(bfeats), walking_corridor(course, margin=1.0))
+    school_name = json.loads((Path(__file__).with_name("config.json")).read_text())["school_name"]
+    school = next((shape(a["geometry"]) for a in areas if a["properties"].get("name") == school_name), None)
+    osm_bld = style_school(clip_buildings(building_records(bfeats), walking_corridor(course, margin=1.0)), school)
     kid_geoms = [shape(f["geometry"]) for f in bfeats if f["properties"].get("amenity") in CHILDCARE]
     school_like = [shape(a["geometry"]) for a in areas if a["properties"].get("kind") in ("school", *GREEN_KINDS, *DIRT_KINDS)
                    and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")]
@@ -405,20 +514,53 @@ def main() -> None:
                + [g.buffer(15.0) for g in kid_geoms] + school_like + [extent.exterior.buffer(5.0)])
     fill = [b for b in filler_buildings(course, blocked) if extent.contains(Polygon(b["poly"]))]
 
+    # 학교: 길 쪽 담장 + 교문(가장 긴 은행나무 구간 가운데), 교명 간판·시계, 운동장 골대
+    school_props, fence_polys = [], []
+    if school is not None:
+        gk = max((x for x in course["sections"] if x["type"] == "ginkgo"), key=lambda x: x["to"] - x["from"], default=None)
+        gate_s = (gk["from"] + gk["to"]) / 2 if gk else course["length"] / 2
+        fence, gate = school_fence(school, course, gate_s)
+        fence_polys = [ln.buffer(0.08, cap_style="flat") for ln in fence]
+        school_props.append({"kind": "gate", "text": school_name, **gate, "source": "game"})
+        mains = sorted((b for b in osm_bld if b["kind"] == "elementary"), key=lambda b: b["geom"].distance(route))
+        if mains:
+            m = mains[0]
+            near_pt = m["geom"].exterior.interpolate(m["geom"].exterior.project(route.interpolate(route.project(m["geom"].centroid))))
+            sg = poi_signs([{"geometry": {"type": "Point", "coordinates": [near_pt.x, near_pt.y]},
+                             "properties": {"name": school_name, "office": "school_sign"}}], [m["geom"]], course)
+            if sg:
+                sg = {**sg[0], "cat": "school", "h": m["height"] - 2.0, "w": 7.5, "source": "game"}
+                school_props.append(sg)
+                school_props.append({**sg, "kind": "clock", "h": m["height"] - 4.2, "text": ""})
+        for a in areas:
+            g = shape(a["geometry"])
+            if a["properties"].get("kind") == "pitch" and g.geom_type == "Polygon" and g.intersects(school):
+                rect = list(g.minimum_rotated_rectangle.exterior.coords)[:4]
+                sides = [(rect[i], rect[(i + 1) % 4]) for i in range(4)]
+                short = sorted(sides, key=lambda e: math.dist(*e))[:2]
+                c = g.centroid
+                for e in short:
+                    mid = ((e[0][0] + e[1][0]) / 2, (e[0][1] + e[1][1]) / 2)
+                    pos = (mid[0] + (c.x - mid[0]) * 0.08, mid[1] + (c.y - mid[1]) * 0.08)
+                    school_props.append({"kind": "goal", "x": round(pos[0], 3), "z": round(pos[1], 3),
+                                         "yaw": _yaw_to(pos, (c.x, c.y)), "source": "game"})
+
     layers = {"road": [road], "sidewalk": [walk], "curb": [curb], "crosswalk_stripe": [stripes],
-              "marking": [marking], "green": [green], "dirt": [dirt], "ground": [ground]}
+              "marking": [marking], "green": [green], "dirt": [dirt], "ground": [ground], "fence": fence_polys}
     chunks = build_chunks(layers, osm_bld + fill, route)
     (OSM / "mesh_input.json").write_text(json.dumps({"chunks": chunks, "source": course["source"]},
                                                     ensure_ascii=False, separators=(",", ":")))
 
     sig = signal_props(course)
     gk = ginkgo_props(course)
-    props = gk + sig + lamp_props(course, sig + gk)
+    signs = poi_signs(_load("pois"), [b["geom"] for b in osm_bld] + [Polygon(f["poly"]) for f in fill], course)
+    props = gk + sig + lamp_props(course, sig + gk) + signs + school_props
     (ROOT / "data" / "props.json").write_text(json.dumps(props, ensure_ascii=False, separators=(",", ":")))
     n_b = sum(len(c["layers"].get("buildings", [])) for c in chunks)
     print(json.dumps({"chunks": len(chunks), "buildings": n_b, "osm_buildings": len(osm_bld), "filler": len(fill),
                       "clipped": sum(1 for b in osm_bld if b.get("clipped")),
-                      "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp")},
+                      "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp", "sign", "gate", "clock", "goal")},
+                      "elementary": sum(b["kind"] == "elementary" for b in osm_bld),
                       "stripes": len(crosswalk_stripes(course))}, ensure_ascii=False))
 
 

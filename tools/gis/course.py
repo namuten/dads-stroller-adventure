@@ -180,3 +180,39 @@ def cross_path(road_line: LineString, crossing_pt, dir: int, half_len: float = 6
         center = b - d0
     return {"dir": dir, "points": [(_r(x), _r(z)) for x, z in pts],
             "stop_at": _r(center - (CROSSWALK_W / 2 + 1.5))}
+
+
+def add_blends(entries: list[dict], min_len: float = 6.0, per_m: float = 2.0) -> list[dict]:
+    """레인 위치가 바뀌는 경계마다 보간 구간(lanes→lanes_to)을 넣는다.
+
+    길이 = max(min_len, 바뀌는 폭 × per_m), 경계 앞뒤로 반씩. 이미 lanes_to가 있는 구간(switch 횡단보도)은
+    건드리지 않고, keep 표시(횡단보도)된 구간은 줄이지 않으며, 이웃 구간은 0.5m 이상 남긴다.
+    """
+    out = [dict(e) for e in entries]
+    i = 0
+    while i < len(out) - 1:
+        a, b = out[i], out[i + 1]
+        a_end = a.get("lanes_to") or a["lanes"]
+        if "lanes_to" in b or a_end == b["lanes"]:
+            i += 1
+            continue
+        shift = max(abs(x - y) for x, y in zip(a_end, b["lanes"]))
+        half = max(min_len, shift * per_m) / 2.0
+        before = 0.0 if ("lanes_to" in a or a.get("keep")) else min(half, a["to"] - a["from"] - 0.5)
+        after = 0.0 if b.get("keep") else min(half, b["to"] - b["from"] - 0.5)
+        if after <= 0.0 and before <= 0.0:
+            i += 1
+            continue
+        cut = b["from"]
+        start, end = round(cut - max(before, 0.0), 2), round(cut + max(after, 0.0), 2)
+        # 보간 구간의 도로·차선 정보는 앞쪽 절반은 a, 전체는 b 기준이면 충분 (차선은 실제 도로 바뀌는 곳 근처)
+        blend = {**b, "from": start, "to": end, "lanes": list(a_end), "lanes_to": list(b["lanes"])}
+        new = []
+        if start > a["from"] + 1e-9:
+            new.append({**a, "to": start})
+        new.append(blend)
+        if end < b["to"] - 1e-9:
+            new.append({**b, "from": end})
+        out[i:i + 2] = new
+        i += len(new) - 1
+    return out

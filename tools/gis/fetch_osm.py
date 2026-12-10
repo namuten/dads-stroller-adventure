@@ -29,6 +29,15 @@ WALK_HIGHWAYS = {"footway", "pedestrian", "path", "steps", "cycleway"}
 ROAD_TAGS = ["name", "highway", "width", "lanes", "sidewalk", "sidewalk:width", "oneway", "service"]
 BUILDING_TAGS = ["name", "building", "height", "building:levels", "amenity"]
 CROSSING_TAGS = ["highway", "footway", "crossing", "crossing:signals", "crossing_ref"]
+POI_TAGS = {
+    "shop": True, "office": True, "healthcare": True, "craft": True,
+    "amenity": ["cafe", "restaurant", "fast_food", "bank", "pharmacy", "clinic", "dentist", "doctors", "hospital",
+                "post_office", "police", "fire_station", "library", "community_centre", "place_of_worship",
+                "kindergarten", "childcare", "school", "fuel", "bar", "pub", "ice_cream", "social_facility",
+                "veterinary", "bicycle_rental", "parking"],
+    "leisure": ["fitness_centre", "sports_centre"],
+}
+POI_KEYS = ["name", "shop", "amenity", "office", "healthcare", "craft", "leisure", "brand"]
 FEATURE_TAGS = {
     "highway": True, "building": True, "footway": True,
     "leisure": ["park", "playground", "pitch", "garden"],
@@ -133,6 +142,23 @@ def main() -> None:
 
     gdf = ox.features_from_polygon(buffer_ll, FEATURE_TAGS)
     gdf = gdf.reset_index()
+    # 가게·기관 (이름 있는 것만) — 간판용
+    pois = []
+    try:
+        pg = ox.features_from_polygon(buffer_ll, POI_TAGS).reset_index()
+    except Exception as e:  # noqa: BLE001  (결과 없음 등)
+        print("poi fetch skipped:", e)
+        pg = None
+    if pg is not None:
+        for _, row in pg.iterrows():
+            name = clean(row.get("name"))
+            if not name:
+                continue
+            g = to_local(row.geometry)
+            pt = g if g.geom_type == "Point" else g.representative_point()
+            pois.append(feature(pt, {"osm_type": row["element"], "osm_id": int(row["id"]),
+                                     **{k: clean(row.get(k)) for k in POI_KEYS},
+                                     "on_building": g.geom_type != "Point"}))
 
     roads, walks, buildings, crossings, areas = [], [], [], [], []
     for _, row in gdf.iterrows():
@@ -172,6 +198,7 @@ def main() -> None:
     write_layer("buildings", buildings, written)
     write_layer("crossings", crossings, written)
     write_layer("areas", areas, written)
+    write_layer("pois", pois, written)
 
     meta = {
         "origin": {"lat": s_lat, "lon": s_lon},
@@ -187,7 +214,7 @@ def main() -> None:
         "buffer_m": cfg["buffer_m"],
         "files": written,
         "counts": {"roads": len(roads), "sidewalks": len(walks), "buildings": len(buildings),
-                   "crossings": len(crossings), "areas": len(areas)},
+                   "crossings": len(crossings), "areas": len(areas), "pois": len(pois)},
         "estimated": [],
     }
     (OUT / "map_metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
