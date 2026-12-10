@@ -114,8 +114,15 @@ func _draw() -> void:
 		var n := Vector2(-d.y, d.x)
 		draw_circle(c, 9.0, Color(1, 1, 1))
 		draw_colored_polygon(PackedVector2Array([c + d * 9.0, c - d * 6.0 + n * 6.0, c - d * 3.0, c - d * 6.0 - n * 6.0]), PLAYER)
-	draw_string(FONT, Vector2(8, size.y - 6), "N ↑   © OpenStreetMap contributors" if course.is_map else "N ↑",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.4, 0.4, 0.4))
+	# 북쪽 표시: 웹 글꼴에 화살표 글자(↑)가 없어 □로 보이므로 화살표는 직접 그린다
+	var grey := Color(0.4, 0.4, 0.4)
+	var base := Vector2(8, size.y - 6)
+	draw_string(FONT, base, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
+	var ax := base.x + FONT.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 6.0
+	draw_line(Vector2(ax, base.y), Vector2(ax, base.y - 8.0), grey, 1.5)
+	draw_colored_polygon(PackedVector2Array([Vector2(ax, base.y - 10.0), Vector2(ax - 3.5, base.y - 5.5), Vector2(ax + 3.5, base.y - 5.5)]), grey)
+	if course.is_map:
+		draw_string(FONT, Vector2(ax + 12.0, base.y), "© OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
 
 
 func _part(t: Transform2D, a: float, b: float) -> PackedVector2Array:
