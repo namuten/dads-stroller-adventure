@@ -33,6 +33,7 @@ OSM에 없는 값은 아래처럼 채웠다. 실제 정보처럼 보이지 않�
 | 건물 높이 | `height` → `building:levels`×3m → 종류 기본값 (아파트 45, 학교 15, 상가 9, 주택 7, 기타 6) | 건물 `estimated: true` |
 | 빈 블록의 건물 | OSM에 건물이 없는 길가에 낮은 빌라(9~15m)를 채움 | 건물 `source: "game"` |
 | 걷는 길에 걸친 실제 건물 | 추정 도로 폭 때문에 겹친 부분만 잘라냄 | 건물 `clipped: true` |
+| 학교 담장·교문 위치 | 선은 OSM 학교 경계. 추정 도로 폭·인도(차도+인도 3.5m) 안에 들어온 부분은 인도 바깥 끝 +0.3m로 밀어냄(걷지 않는 쪽도 같은 폭 인도로 봄). 교문도 밀어낸 선 기준. 모양(0.5m 콘크리트 턱 + 0.5~1.8m 철망 한 장)도 게임에서 정함 | `mesh_input.json` `fence.source: "game"`, `estimated: true`, 교문 소품 `source: "game"` |
 | 은행나무·가로등 | 은행나무 길(학교 30m 이내) 7.5m 간격, 가로등 30m 간격 | 소품 `source: "game"` |
 | 신호등 | OSM에 신호 태그가 없어 사용자가 현장 확인한 횡단보도 3곳에 설치 | `config.json` `signals_user_confirmed`, 구간 `source: "user"` |
 | 출발점 | 집 주소 대신 등원길의 첫 교차로 | `config.json` `start_trim_m` |

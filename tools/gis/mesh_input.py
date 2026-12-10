@@ -244,13 +244,53 @@ def style_school(records: list[dict], school_poly) -> list[dict]:
     return out
 
 
+FENCE_CLEAR = 0.3  # 담장은 인도 바깥 끝에서 이만큼 더 밖에
+
+
+def _band_edge(e: dict, side: float) -> float:
+    """s 단면에서 side(+1 오른쪽/−1 왼쪽) 쪽 걷는 길 띠(차도·인도·레인)의 바깥 끝 |offset|."""
+    edge = e["road"][1] if e.get("road") else 1.5
+    same = lambda vs: [abs(v) for v in vs if v * side > 0]  # noqa: E731
+    sw = e.get("sidewalk") or []
+    # 지도 메시는 간선도로 양쪽에 인도를 깔므로, 걷지 않는 쪽도 같은 폭의 인도가 있다고 본다
+    edge = max([edge] + same(sw) + ([edge + abs(abs(sw[1]) - abs(sw[0]))] if sw else []))
+    lanes = same(e["lanes"] + (e.get("lanes_to") or []))
+    return max([edge] + [v + 0.5 for v in lanes])
+
+
+def push_out_of_band(line: LineString, cg: "CourseGeom", clear: float = FENCE_CLEAR, step: float = 0.5) -> LineString:
+    """추정 도로 폭·인도 안으로 들어온 선의 점을 그 띠 바깥 끝 + clear로 옮긴다 (건물 clipped와 같은 이유)."""
+    out = []
+    n = max(1, int(math.ceil(line.length / step)))
+    for i in range(n + 1):
+        p = line.interpolate(line.length * i / n)
+        s = cg.line.project(p)
+        if 0.0 < s < cg.line.length:
+            c = cg.line.interpolate(s)
+            fx, fz = cg.fwd(s)
+            off = (p.x - c.x) * -fz + (p.y - c.y) * fx
+            side = 1.0 if off >= 0 else -1.0
+            edge = _band_edge(cg.cross(s), side) + clear
+            if abs(off) < edge:
+                p = Point(cg.pos(s, side * edge))
+        out.append((p.x, p.y))
+    return LineString(out).simplify(0.05)
+
+
 def school_fence(school_poly, course: dict, gate_s: float, gap: float = 6.0, reach: float = 25.0):
-    """길에서 reach 안의 학교 경계 = 담장(선 목록), gate_s에서 가장 가까운 경계점 = 교문(gap만큼 비움)."""
+    """길에서 reach 안의 학교 경계 = 담장(선 목록), gate_s에서 가장 가까운 경계점 = 교문(gap만큼 비움).
+    경계가 걷는 길 띠(추정 차도·인도) 안이면 띠 바깥으로 밀어낸 선을 쓴다 — 교문도 같은 선 기준."""
+    from shapely.ops import linemerge, nearest_points
     cg = CourseGeom(course)
-    ring = school_poly.exterior
+    near = school_poly.exterior.intersection(cg.line.buffer(reach))
+    parts = [ln for ln in getattr(near, "geoms", [near]) if ln.geom_type == "LineString"]
+    if not parts:
+        return [], None
+    merged = linemerge(parts)
+    pushed = unary_union([push_out_of_band(ln, cg) for ln in getattr(merged, "geoms", [merged])])
     g = cg.pos(gate_s)
-    e = ring.interpolate(ring.project(Point(g)))
-    fence_geom = ring.intersection(cg.line.buffer(reach)).difference(e.buffer(gap / 2))
+    e = nearest_points(pushed, Point(g))[0]
+    fence_geom = pushed.difference(e.buffer(gap / 2))
     fence = [ln for ln in getattr(fence_geom, "geoms", [fence_geom]) if ln.geom_type == "LineString" and ln.length > 0.5]
     gate = {"x": round(e.x, 3), "z": round(e.y, 3), "yaw": _yaw_to((e.x, e.y), g), "w": gap}
     return fence, gate
@@ -389,7 +429,7 @@ def _ring(p: Polygon) -> list[list[float]]:
 
 
 def build_chunks(layers: dict, buildings: list[dict], route: LineString, size: float = 100.0,
-                 grid: float = 25.0) -> list[dict]:
+                 grid: float = 25.0, lines: dict | None = None) -> list[dict]:
     n_chunks = int(route.length // size) + 1
     cid = lambda g: min(int(route.project(g.representative_point()) // size), n_chunks - 1)  # noqa: E731
     chunks: dict[int, dict] = {}
@@ -421,6 +461,19 @@ def build_chunks(layers: dict, buildings: list[dict], route: LineString, size: f
             out = chunk(i)["layers"].setdefault(name, [])
             for p in _polys(unary_union(ps)):
                 out.extend(_ring(q) for q in split_holes(p) if q.area > 1e-4)
+    # 선 층(담장 철망): grid 이하 조각으로 잘라 조각 가운데가 속한 청크에 꺾은선 [[x, z], ...]로
+    from shapely.ops import substring
+    for name, geoms in (lines or {}).items():
+        for ln in geoms:
+            if ln.is_empty or ln.length < 1e-3:
+                continue
+            n = max(1, int(math.ceil(ln.length / grid)))
+            for k in range(n):
+                part = substring(ln, ln.length * k / n, ln.length * (k + 1) / n)
+                if part.geom_type != "LineString" or part.length < 1e-3:
+                    continue
+                coords = [[round(x, 3), round(z, 3)] for x, z in part.coords]
+                chunk(cid(part.interpolate(0.5, normalized=True)))["layers"].setdefault(name, []).append(coords)
     for b in buildings:
         g = b["geom"] if "geom" in b else Polygon(b["poly"])
         for p in _polys(g):
@@ -464,6 +517,15 @@ def crosswalk_stripes(course: dict) -> list[Polygon]:
     return out
 
 
+def surface_layers(extent, road, walk, curb, green_src, dirt_src) -> dict:
+    """잔디·흙(운동장·놀이터)·맨땅. 흙이 잔디보다 낮으므로(0.03 < 0.12) 겹치는 부분은 잔디에서 뺀다."""
+    paved = unary_union([road, walk, curb])
+    dirt = dirt_src.intersection(extent).difference(paved)
+    green = green_src.intersection(extent).difference(paved).difference(dirt)
+    ground = extent.difference(unary_union([paved, green, dirt]))
+    return {"green": green, "dirt": dirt, "ground": ground}
+
+
 def main() -> None:
     import sys
     sys.path.insert(0, str(Path(__file__).parent))
@@ -496,12 +558,11 @@ def main() -> None:
     marking = unary_union(marks).intersection(road).difference(stripes.buffer(1.5))
 
     areas = _load("areas")
-    green = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in GREEN_KINDS
-                         and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")])
-    green = green.intersection(extent).difference(road.union(walk).union(curb))
-    dirt = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in DIRT_KINDS])
-    dirt = dirt.intersection(extent).difference(road.union(walk).union(curb))
-    ground = extent.difference(unary_union([road, walk, curb, green, dirt]))
+    green_src = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in GREEN_KINDS
+                             and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")])
+    dirt_src = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in DIRT_KINDS])
+    surf = surface_layers(extent, road, walk, curb, green_src, dirt_src)
+    green, dirt, ground = surf["green"], surf["dirt"], surf["ground"]
 
     bfeats = _load("buildings")
     school_name = json.loads((Path(__file__).with_name("config.json")).read_text())["school_name"]
@@ -515,13 +576,15 @@ def main() -> None:
     fill = [b for b in filler_buildings(course, blocked) if extent.contains(Polygon(b["poly"]))]
 
     # 학교: 길 쪽 담장 + 교문(가장 긴 은행나무 구간 가운데), 교명 간판·시계, 운동장 골대
-    school_props, fence_polys = [], []
+    school_props, fence_polys, fence_lines = [], [], []
     if school is not None:
         gk = max((x for x in course["sections"] if x["type"] == "ginkgo"), key=lambda x: x["to"] - x["from"], default=None)
         gate_s = (gk["from"] + gk["to"]) / 2 if gk else course["length"] / 2
         fence, gate = school_fence(school, course, gate_s)
-        fence_polys = [ln.buffer(0.08, cap_style="flat") for ln in fence]
-        school_props.append({"kind": "gate", "text": school_name, **gate, "source": "game"})
+        fence_polys = [ln.buffer(0.1, cap_style="flat") for ln in fence]  # 0.5m 콘크리트 턱 (폭 0.2m)
+        fence_lines = fence                                                # 철망: 선 위 한 장짜리 판
+        if gate is not None:
+            school_props.append({"kind": "gate", "text": school_name, **gate, "source": "game"})
         mains = sorted((b for b in osm_bld if b["kind"] == "elementary"), key=lambda b: b["geom"].distance(route))
         if mains:
             m = mains[0]
@@ -547,8 +610,10 @@ def main() -> None:
 
     layers = {"road": [road], "sidewalk": [walk], "curb": [curb], "crosswalk_stripe": [stripes],
               "marking": [marking], "green": [green], "dirt": [dirt], "ground": [ground], "fence": fence_polys}
-    chunks = build_chunks(layers, osm_bld + fill, route)
-    (OSM / "mesh_input.json").write_text(json.dumps({"chunks": chunks, "source": course["source"]},
+    chunks = build_chunks(layers, osm_bld + fill, route, lines={"fence_line": fence_lines})
+    (OSM / "mesh_input.json").write_text(json.dumps({"chunks": chunks, "source": course["source"],
+                                                     # 담장 선 = OSM 학교 경계, 걷는 길 띠 안쪽은 바깥으로 밀어냄
+                                                     "fence": {"source": "game", "estimated": True}},
                                                     ensure_ascii=False, separators=(",", ":")))
 
     sig = signal_props(course)
