@@ -53,7 +53,7 @@ tools/gis/.venv/bin/python -m pytest tools/gis/tests -q      # → 지도 데이
 godot --headless --path . -- --autostart --autopilot --quit-at=120           # 지도: 신호 지키며 완주 → FINISHED
 godot --headless --path . -- --no-map --autostart --autopilot --speed=14 --quit-at=50   # 직선: → FINISHED
 godot --headless --path . -- --no-map --autostart --auto-right-at=0.5,1.0,1.5 --quit-at=25   # 차선 위 → FAILED reason=car
-godot --headless --path . -- --autostart --speed=14 --quit-at=40              # 빨간불에 그대로 건넘 → FAILED reason=car
+godot --headless --path . -- --autostart --speed=14 --quit-at=40              # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물에 걸림 → FAILED reason=safety (t≈27)
 godot --headless --path . -- --autostart --hold=speed_down:18.4-23.4,speed_up:23.5-25 --quit-at=28   # 멈췄다 초록불 → CROSS: 2 passed
 
 # 스크린샷 (창 모드에서만)
