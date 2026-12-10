@@ -70,6 +70,7 @@ func _build() -> void:
 				_ginkgo_tree(Vector3(p.x, MAP_TREE_Y, p.z), absf(p.x * 7.0 + p.z))
 	else:
 		_plant_trees()
+	_flush_batches()
 
 
 func _plant_trees() -> void:
@@ -82,26 +83,103 @@ func _plant_trees() -> void:
 		i += 1
 
 
+## 나무 수십 그루를 노드로 하나씩 만들면 부위마다 draw call이 생겨(그림자·보조 화면까지 곱해짐) 웹에서 무겁다.
+## 같은 메시·재질끼리 위치만 모았다가 _flush_batches()에서 MultiMesh 하나로 그린다. 모양은 노드로 만들 때와 같다.
+var _batches := {}  # key -> {mesh, mat, xforms: Array[Transform3D]}
+var _ginkgo_parts = null  # [{mesh, mat, xf}] GinkgoTree.glb 부위 (모델 기준 변환). 없으면 []
+var _mats := {}  # 색 -> 공유 재질
+var _pit_mesh: Mesh = M.box(Vector3(0.9, 0.02, 0.9))
+var _leaf_mesh: Mesh = M.box(Vector3(0.12, 0.01, 0.1))
+
+
 func _ginkgo_tree(pos: Vector3, seed_value: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(seed_value * 13.0)
-	var tree := Node3D.new()
-	tree.position = pos
-	add_child(tree)
-	# 나무 구덩이 + 줄기
-	M.add(tree, M.box(Vector3(0.9, 0.02, 0.9)), Vector3(0, 0.01, 0), Color(0.45, 0.35, 0.25))
 	var yellows := [Color(1.0, 0.82, 0.2), Color(0.98, 0.75, 0.15), Color(1.0, 0.88, 0.35)]
-	var glb := ModelLoader.instance("GinkgoTree")
-	if glb:
-		glb.rotation.y = rng.randf() * TAU
-		glb.scale = Vector3.ONE * rng.randf_range(0.85, 1.05) * _tree_scale
-		tree.add_child(glb)
-	else:
-		_placeholder_tree(tree, rng, yellows)
+	var parts: Array = _load_ginkgo_parts()
+	if parts.is_empty():
+		_ginkgo_tree_nodes(pos, rng, yellows)
+		return
+	var base := Transform3D(Basis(), pos)
+	# 나무 구덩이 + 모델(줄기·가지·잎)
+	_batch("pit", _pit_mesh, _color_mat(Color(0.45, 0.35, 0.25)), base.translated_local(Vector3(0, 0.01, 0)))
+	var rot := rng.randf() * TAU
+	var sc := rng.randf_range(0.85, 1.05) * _tree_scale
+	var model := base * Transform3D(Basis(Vector3.UP, rot).scaled(Vector3.ONE * sc), Vector3.ZERO)
+	for i in parts.size():
+		_batch("ginkgo%d" % i, parts[i].mesh, parts[i].mat, model * parts[i].xf)
 	# 나무 밑에 떨어진 잎
 	for k in 5:
 		var lp := Vector3(rng.randf_range(-0.8, 0.8), 0.02, rng.randf_range(-0.8, 0.8))
+		var c: Color = yellows[k % yellows.size()]
+		_batch("leaf%d" % (k % yellows.size()), _leaf_mesh, _color_mat(c), base.translated_local(lp))
+
+
+## GLB가 없을 때(기본 도형 나무): 예전처럼 노드로 만든다.
+func _ginkgo_tree_nodes(pos: Vector3, rng: RandomNumberGenerator, yellows: Array) -> void:
+	var tree := Node3D.new()
+	tree.position = pos
+	add_child(tree)
+	M.add(tree, M.box(Vector3(0.9, 0.02, 0.9)), Vector3(0, 0.01, 0), Color(0.45, 0.35, 0.25))
+	_placeholder_tree(tree, rng, yellows)
+	for k in 5:
+		var lp := Vector3(rng.randf_range(-0.8, 0.8), 0.02, rng.randf_range(-0.8, 0.8))
 		M.add(tree, M.box(Vector3(0.12, 0.01, 0.1)), lp, yellows[k % yellows.size()])
+
+
+func _load_ginkgo_parts() -> Array:
+	if _ginkgo_parts != null:
+		return _ginkgo_parts
+	_ginkgo_parts = []
+	var glb := ModelLoader.instance("GinkgoTree")
+	if glb == null:
+		return _ginkgo_parts
+	for mi in glb.find_children("*", "MeshInstance3D", true, false):
+		# 모델 루트 기준 변환 (트리에 넣지 않았으니 부모를 따라 곱한다)
+		var xf := Transform3D.IDENTITY
+		var n: Node = mi
+		while n != glb and n is Node3D:
+			xf = (n as Node3D).transform * xf
+			n = n.get_parent()
+		var mesh: Mesh = mi.mesh
+		# 재질: 노드에 덮어쓴 것이 있으면 그것, 없으면 메시 표면 재질을 그대로 쓴다(표면이 여럿일 수 있음)
+		var mat: Material = mi.material_override
+		_ginkgo_parts.append({"mesh": mesh, "mat": mat, "xf": xf})
+	glb.free()
+	return _ginkgo_parts
+
+
+func _color_mat(c: Color) -> Material:
+	if not _mats.has(c):
+		_mats[c] = M.mat(c)
+	return _mats[c]
+
+
+const BATCH_CELL := 80.0  # 묶음을 이 크기(m) 칸으로 나눠 화면 밖 칸은 통째로 안 그리게(컬링)
+
+
+func _batch(part: String, mesh: Mesh, mat: Material, xf: Transform3D) -> void:
+	var key := "%s_%d_%d" % [part, floori(xf.origin.x / BATCH_CELL), floori(xf.origin.z / BATCH_CELL)]
+	if not _batches.has(key):
+		_batches[key] = {"mesh": mesh, "mat": mat, "xforms": []}
+	_batches[key].xforms.append(xf)
+
+
+func _flush_batches() -> void:
+	for key in _batches:
+		var b: Dictionary = _batches[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = b.mesh
+		mm.instance_count = b.xforms.size()
+		for i in b.xforms.size():
+			mm.set_instance_transform(i, b.xforms[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Batch_" + key
+		mmi.multimesh = mm
+		mmi.material_override = b.mat
+		add_child(mmi)
+	_batches.clear()
 
 
 func _placeholder_tree(tree: Node3D, rng: RandomNumberGenerator, yellows: Array) -> void:

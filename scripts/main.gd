@@ -20,6 +20,7 @@ extends Node3D
 const World = preload("res://scripts/world.gd")
 const Plan = preload("res://scripts/obstacle_plan.gd")
 const Fx = preload("res://scripts/fx.gd")
+const Warmup = preload("res://scripts/warmup.gd")
 const SplitView = preload("res://scripts/split_view.gd")
 const Course = preload("res://scripts/course.gd")
 const Crosswalk = preload("res://scripts/crosswalk.gd")
@@ -95,6 +96,9 @@ func _ready() -> void:
 		if cam:
 			cam.snap()
 
+	# 지도·나무·장애물은 각자 call_deferred로 만들어지므로 그 뒤에 셰이더 워밍업
+	_warmup.call_deferred()
+
 	player.active = false
 	if _skip_start_screen or "--autostart" in OS.get_cmdline_user_args():
 		_start_game()
@@ -102,6 +106,16 @@ func _ready() -> void:
 		top_label.visible = false
 		ui.show_start()
 		_set_state(State.READY, "title")
+
+
+## 웹(Compatibility) 렌더러는 물체·재질을 처음 그릴 때 한순간 멈춘다(셰이더 컴파일, 정점·인스턴스 버퍼 준비).
+## 시작할 때 코스 전체를 숨은 화면에서 한 번 훑고, 나중에 처음 나오는 재질(신호 켜짐·파편 등)도 미리 그린다.
+func _warmup() -> void:
+	await get_tree().process_frame  # 지연 생성(지도 청크·나무 묶음)이 모두 붙은 뒤
+	Warmup.sweep(self, course, camera.get_world_3d())
+	for cam in [camera, views.front_cam, views.road_cam]:
+		if cam:
+			Warmup.run(self, cam)
 
 
 func _process(delta: float) -> void:

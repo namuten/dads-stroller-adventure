@@ -72,6 +72,8 @@ func _ready() -> void:
 	_pile.visible = false
 	add_child(_pile)
 	Obstacle._add_fruit_cluster(_pile, 6, 0.3)
+	M.merge(_fruit)  # 열매 부품을 한 메시로 (draw call 줄이기)
+	M.merge(_pile)
 
 	body_entered.connect(_on_body_entered)
 

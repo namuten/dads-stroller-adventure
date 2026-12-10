@@ -29,6 +29,7 @@ func _ready() -> void:
 	monitorable = false
 	add_child(_visual)
 	var size := _build_visual()
+	M.merge(_visual)  # 부품을 한 메시로 (draw call 줄이기)
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size

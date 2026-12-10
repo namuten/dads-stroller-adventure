@@ -42,6 +42,11 @@ func setup(p_index: int, p_section: Dictionary, p_course, p_player: Node3D, sign
 	_show()
 
 
+## 셰이더 워밍업용: 신호가 바뀔 때 처음 쓰는 재질들
+func warm_materials() -> Array:
+	return ([_mat_off] + _mat_on.values()) if _mat_off else []
+
+
 func cars_must_stop() -> bool:
 	return light == Light.GREEN
 
