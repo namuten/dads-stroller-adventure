@@ -84,7 +84,7 @@ for t in test_lane_logic test_obstacle_plan test_course test_minimap; do godot -
 tools/gis/.venv/bin/python -m pytest tools/gis/tests -q        # 46 passed
 # 시나리오 (로그의 STATE 줄)
 godot --headless --path . -- --autostart --autopilot --quit-at=120     # → FINISHED
-godot --headless --path . -- --autostart --speed=14 --quit-at=40      # 빨간불 그대로 → FAILED reason=car
+godot --headless --path . -- --autostart --speed=14 --quit-at=40      # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물 → FAILED reason=safety (t≈27)
 godot --headless --path . -- --autostart --start-s=205 --quit-at=40   # 은행나무 구간 장애물 → FAILED reason=safety
 # 지도 다시 만들기 (README "지도 데이터 다시 만들기" 참고)
 tools/gis/.venv/bin/python tools/gis/build_course.py && tools/gis/.venv/bin/python tools/gis/mesh_input.py
