@@ -13,10 +13,13 @@ var _dim: ColorRect
 var _panel: PanelContainer
 var _title: Label
 var _body: Label
-var _credit: Label
+var _credit: Control
 ## 실제 지도 코스면 시작·도착 패널에 OSM 출처를 표시 (main이 설정)
 var map_credit := false
-const CREDIT := "Map data © OpenStreetMap contributors"
+## 출처 문구 "Map data © OpenStreetMap contributors". 웹 글꼴(Jua)에 © 글자가 없어 □로 보이므로 ©는 직접 그린다
+const CREDIT_PRE := "Map data"
+const CREDIT_POST := "OpenStreetMap contributors"
+const FONT := preload("res://assets/fonts/Jua-Regular.ttf")
 var _button: Button
 var _hint: Label
 
@@ -75,8 +78,7 @@ func _ready() -> void:
 
 	_hint = _label(16, TEXT.lightened(0.35))
 	box.add_child(_hint)
-	_credit = _label(13, TEXT.lightened(0.45))
-	_credit.text = CREDIT
+	_credit = _credit_row(13, TEXT.lightened(0.45))
 	box.add_child(_credit)
 	hide_panel()
 
@@ -119,6 +121,32 @@ func _show(p_action: String, title: String, body: String, button: String, hint: 
 	_panel.pivot_offset = _panel.size / 2.0
 	_panel.scale = Vector2(0.85, 0.85)
 	create_tween().tween_property(_panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _credit_row(size: int, color: Color) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 4)
+	var pre := _label(size, color)
+	pre.text = CREDIT_PRE
+	row.add_child(pre)
+	var mark := Control.new()
+	mark.custom_minimum_size = Vector2(size, size)
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mark.draw.connect(func() -> void: draw_copyright(mark, mark.size / 2.0, size * 0.48, color))
+	row.add_child(mark)
+	var post := _label(size, color)
+	post.text = CREDIT_POST
+	row.add_child(post)
+	return row
+
+
+## © 기호: 원 + 가운데 c (글꼴에 © 글자가 없어서). 미니맵에서도 쓴다
+static func draw_copyright(ci: CanvasItem, center: Vector2, r: float, color: Color) -> void:
+	ci.draw_arc(center, r, 0.0, TAU, 32, color, maxf(1.0, r * 0.16), true)
+	var fs := int(round(r * 1.5))
+	var w := FONT.get_string_size("c", HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	ci.draw_string(FONT, center + Vector2(-w.x / 2.0, FONT.get_ascent(fs) * 0.42 + 0.5), "c", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
 
 
 func _label(size: int, color: Color) -> Label:
