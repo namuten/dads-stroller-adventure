@@ -24,6 +24,8 @@ const ENGINE := preload("res://assets/sounds/engine.wav")
 
 const BGM_VOLUME_DB := -10.0
 ## 자동차 엔진음 (car_system.gd가 씀). 배경음이 묻히지 않게 작게·가까이서만
+## 경적: 원본이 다른 소리보다 20dB 가까이 커서(-7.8 LUFS) 크게 줄임
+const HORN_VOLUME_DB := -16.0
 const ENGINE_VOLUME_DB := -16.0
 const ENGINE_MAX_DISTANCE := 30.0
 ## 소리 전체(배경음·효과음·차 엔진음) 켜기/끄기

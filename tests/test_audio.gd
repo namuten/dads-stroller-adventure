@@ -22,6 +22,7 @@ func _init() -> void:
 	_true(Audio.pick_track(0, 1) == 0, "1곡이면 0")
 	for s in Audio.BGM_TRACKS:
 		_true(s is AudioStreamMP3 and s.get_length() > 60.0, "곡 길이 60초 이상")
+	_true(Audio.HORN_VOLUME_DB <= -16.0, "경적 줄임")
 	_true(Audio.ENGINE_VOLUME_DB <= -16.0 and Audio.ENGINE_MAX_DISTANCE <= 30.0, "엔진음 줄임")
 	if _failures == 0:
 		print("ALL PASS")

@@ -241,7 +241,7 @@ func _restart() -> void:
 
 func _on_car_honk() -> void:
 	if state == State.PLAYING:
-		audio.play("horn")
+		audio.play("horn", audio.HORN_VOLUME_DB)
 
 
 func _on_player_car_hit() -> void:
@@ -249,7 +249,7 @@ func _on_player_car_hit() -> void:
 		return
 	print("CAR HIT: t=%.2f s=%.1f lateral=%.2f lane=%d" % [_clock, player.s, player.lateral, player.lane])
 	player.stop()
-	audio.play("horn")
+	audio.play("horn", audio.HORN_VOLUME_DB)
 	camera.shake(1.0)
 	_fail("car", "차와 부딪혔어요!\n차가 오는지 잘 보고 다녀요")
 
