@@ -8,26 +8,25 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 다솔어린이집까지 간다. 핵심 목표는 **"배경이 실제 장소처럼 느껴질 것"**.
 
 - 저장소: `github.com/namuten/dads-stroller-adventure` (게임 폴더 = 저장소 루트 `stroller_game/`)
-- 기본 브랜치: `master` (Pages 배포 기준). 실제 지도 작업은 PR #1로 master에 합쳐 배포 완료(2026-12-11).
-- 다음 작업 브랜치: `feature/background-realism` (master에서 새로 만듦)
+- 기본 브랜치: `master` (Pages 배포 기준). 2026-12-11까지 PR #1~#4 모두 squash merge·배포 완료. 열린 작업 브랜치 없음 — 다음 작업은 master에서 새 브랜치.
 - 웹 플레이(배포본, 실제 지도 반영됨): https://namuten.github.io/dads-stroller-adventure/
-- 배포: `master`에 `web/**`가 바뀌어 push되면 `.github/workflows/pages.yml`이 돈다. **코드를 고쳤으면 `godot --headless --path . --export-release "Web" web/index.html`로 web/을 다시 빌드해 함께 커밋**해야 반영된다.
+- 배포: `master`에 `web/**`가 바뀌어 push되면 `.github/workflows/pages.yml`이 돈다. 배포 단계가 "No artifacts named github-pages"로 실패하면 GitHub 일시 오류이니 `gh run rerun <id>`로 다시 돌린다. **코드를 고쳤으면 `godot --headless --path . --export-release "Web" web/index.html`로 web/을 다시 빌드해 함께 커밋**해야 반영된다.
 
 ## 2. 현재 상태
 
 | 항목 | 상태 |
 |---|---|
 | 실제 지도 배경 + 피드백 반영 | master 합침·Pages 배포 완료 (PR #1) |
-| **조명·도로 바닥 (2026-12-11)** | 중립 주변광·약한 안개로 하얀 색감 해결. 사진 구간 2곳 어린이보호구역 빨간 포장·노란 횡단보도·"30"/"어린이 보호구역" 노면 글자. 학교 앞 흰 차도 해결. 설계 `docs/superpowers/specs/2026-12-11-light-and-road-design.md`, QA §10 |
-| **건물 모습 (2026-12-11)** | 길가 19채는 사용자 거리뷰 사진대로, 나머지 233채는 규칙. 외벽 셰이더(`world.gd` `WALL_SHADER`)가 창문·벽돌을 그림. 어린이집 모델 겉모습 사진처럼. 설계 `docs/superpowers/specs/2026-12-11-building-looks-design.md` |
-| **실제 건물 (2026-12-11, `feature/background-realism`)** | 국토부 GIS건물통합정보 240채 + OSM 보조 11채, 채움 건물 0. 철거된 개포시영아파트 제외(사용자 결정). 설계 `docs/superpowers/specs/2026-12-11-vworld-buildings-design.md`, QA `docs/background-replacement-qa.md`. **웹 플레이 FPS 사람 확인 필요** |
+| **조명·도로 바닥 (2026-12-11, PR #2)** | 중립 주변광·약한 안개로 하얀 색감 해결. 사진 구간 2곳 어린이보호구역 빨간 포장·노란 횡단보도·"30"/"어린이 보호구역" 노면 글자. 어린이집 앞마당·옆 공터 빨간 포장(사용자 요청). 학교 앞 흰 차도 해결. Blender 바닥 분할 버그(오목 다각형) 고침. 설계 `docs/superpowers/specs/2026-12-11-light-and-road-design.md`, QA §10 |
+| **건물 모습 (2026-12-11, PR #2)** | 길가 19채는 사용자 거리뷰 사진대로, 나머지 233채는 규칙. 외벽 셰이더(`world.gd` `WALL_SHADER`)가 창문·벽돌을 그림. 어린이집 모델 겉모습 사진처럼. 설계 `docs/superpowers/specs/2026-12-11-building-looks-design.md` |
+| **실제 건물 (2026-12-11, PR #2)** | 국토부 GIS건물통합정보 240채 + OSM 보조 11채, 채움 건물 0. 철거된 개포시영아파트 제외(사용자 결정). 설계 `docs/superpowers/specs/2026-12-11-vworld-buildings-design.md`, QA `docs/background-replacement-qa.md`. **웹 플레이 FPS 사람 확인 필요** |
 | 학교 앞 담장 깜빡임 | 해결 — 담장을 인도 바깥으로 옮기고 한 장짜리 철망(다이아몬드 격자 셰이더) + 0.5m 턱 |
 | 웹 바닥 깜빡임 | 해결 — 평평한 지면을 그림자 안 드리우는 "Flat" 메시로 분리(`world.gd` `_split_flat_surfaces`). 학교 정면 시점에 약간 남음 |
-| 소리 | 켬. 배경음악은 nyearha 음원 8곡 무작위(`assets/sounds/bgm/`, `tools/import_bgm.sh`, 목록·저작권은 README "배경음악"). 엔진음 -16dB·30m. 설계 `docs/superpowers/specs/2026-12-11-bgm-tracks-design.md` |
-| 웹 FPS (M2 Pro Chrome) | 평균 56.9, 최소 29, 은행나무 길 ~50. 나무 MultiMesh·부품 메시 합침·시작 전 렌더러 워밍업 |
+| 소리 | 켬. 배경음악은 nyearha 음원 8곡 무작위(`assets/sounds/bgm/`, `tools/import_bgm.sh`, 목록·저작권은 README "배경음악"). 엔진음 -16dB·30m, 경적 -16dB(PR #3·#4). **소리 크기 균형은 사람이 들어 보고 확인 필요**. 설계 `docs/superpowers/specs/2026-12-11-bgm-tracks-design.md` |
+| 웹 FPS (M2 Pro Chrome) | PR #1 기준 평균 56.9, 최소 29, 은행나무 길 ~50. **PR #2 이후(실제 건물·셰이더·조명) 웹 플레이 FPS는 아직 안 잼**. 웹 pck 7.7MB(배경음악 5.6MB 포함). 나무 MultiMesh·부품 메시 합침·시작 전 렌더러 워밍업 |
 | 은행잎 카메라 가림 | 카메라 1.5~4.5m 안 잎은 디더로 사라지게 |
 | Jua 글꼴에 없는 글자(©, ↑, ·) | 직접 그림(`ui.gd` `draw_copyright`, 미니맵 북쪽 화살표) |
-| 테스트 | 모두 통과 |
+| 테스트 | Godot 5개(`tests/test_audio.gd` 추가)·pytest 97개 모두 통과 |
 
 ## 2-1. 다음 작업: 배경을 더 현실감 있게
 
@@ -127,6 +126,7 @@ headless 종료 때 `ObjectDB instances leaked` 경고는 기존부터 있던 �
 
 ## 9. 다음 할 일 (후보)
 
+0. **먼저 확인:** 배포본 웹 플레이 FPS(평균 30·최소 25 이상), 소리 크기 균형
 1. 배경 현실감 개선 (위 2-1) — 실제 건물·건물 모습·조명/도로 바닥은 끝남. 남은 후보: 도로 폭 실측, 지형, 실제 보호구역 경계
 2. 사용자 제안 남은 것: 도로명 표지판(교차로), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
 3. 실제 교문 위치·학교 층수·도로 폭을 사용자에게 받아 반영
@@ -135,7 +135,7 @@ headless 종료 때 `ObjectDB instances leaked` 경고는 기존부터 있던 �
 ## 10. 팀 작업 규칙 (사용자 전역 설정에서 온 것)
 
 - 답변·질문은 한국어.
-- `git commit`/`git push`/`gh pr create`는 사용자 확인 없이 실행하지 않는다(이번 1차 푸시는 사용자가 명시 허락). master/main 직접 push 금지, feature 브랜치에서 작업. master 합치기는 rebase merge.
+- `git commit`/`git push`/`gh pr create`는 사용자 확인 없이 실행하지 않는다(이번 1차 푸시는 사용자가 명시 허락). master/main 직접 push 금지, feature 브랜치에서 작업. master 합치기는 squash merge(PR #2~#4). 사용자가 그때그때 "커밋하고 배포까지"라고 하면 커밋·push·PR·머지·배포까지 진행했다.
 - 팀원(tmux)을 쓸 때: 예전 코드와 비교는 `git worktree add`로만(메인 작업 폴더에서 stash/checkout 금지), 커밋 뒤 `git show --stat`으로 빠진 파일 확인.
 - 커밋 형식 `<type>(<scope>): <subject>` (subject 50자 이내, 소문자 시작, 마침표 없음), 왜 했는지는 body에.
 - `.env`·인증서·비밀키 커밋 금지.
