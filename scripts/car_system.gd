@@ -60,7 +60,7 @@ func _ready() -> void:
 		car["t"] = _rng.randf() * TAU
 		car["honked"] = false
 		cars.append(car)
-		var engine := Audio.make_3d(Audio.make_loop(Audio.ENGINE), -8.0, 45.0)
+		var engine := Audio.make_3d(Audio.make_loop(Audio.ENGINE), Audio.ENGINE_VOLUME_DB, Audio.ENGINE_MAX_DISTANCE)
 		car["node"].add_child(engine)
 		car["engine"] = engine
 		engine.play(_rng.randf())
