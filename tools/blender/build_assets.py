@@ -395,8 +395,12 @@ def build_fruit():
 
 def build_kindergarten():
     reset("Kindergarten")
-    wall = mat("Wall", (1.0, 0.9, 0.55))
-    roof = mat("Roof", (0.92, 0.33, 0.28))
+    # 실제 모습(사용자 거리뷰 사진): 아파트 앞 평지붕 2층 — 적갈색 패널 + 베이지 석재 + 초록 유리 띠, 1층 큰 유리창·빨간 차양
+    panel = mat("Panel", (0.62, 0.27, 0.18))
+    stone = mat("Stone", (0.85, 0.8, 0.7))
+    greeng = mat("GreenGlass", (0.45, 0.78, 0.5))
+    glass = mat("Glass", (0.25, 0.36, 0.42))
+    awn = mat("Awning", (0.78, 0.12, 0.12))
     door = mat("Door", (0.55, 0.35, 0.2))
     frame = mat("Frame", WHITE)
     sun = mat("Sun", (1.0, 0.75, 0.15))
@@ -404,33 +408,30 @@ def build_kindergarten():
     bluem = mat("Blue", (0.4, 0.7, 1.0))
     green = mat("Green", (0.45, 0.8, 0.45))
     board = mat("Board", (1.0, 0.96, 0.88))
-    windows = [mat("Win_A", (0.5, 0.8, 1.0)), mat("Win_B", (0.6, 0.95, 0.7)),
-               mat("Win_C", (1.0, 0.7, 0.8)), mat("Win_D", (0.8, 0.7, 1.0))]
 
     root = empty("Kindergarten", (0, 0, 0))
-    # 건물 (원점 기준 앞쪽 y=+10)
+    # 건물 (원점 기준 앞쪽 y=+10), 앞면 y = front
     bx, by = -1.5, 10.0
-    box("Building", (9.0, 7.0, 4.0), (bx, by, 2.0), wall, root)
-    box("Base", (9.3, 7.3, 0.3), (bx, by, 0.15), frame, root)
-    prism("Roof", 10.0, 2.3, 7.8, (bx, by, 4.0), roof, root)
-    box("Chimney", (0.6, 0.6, 1.2), (bx + 2.8, by + 1.5, 5.2), pinkm, root)
+    box("Building", (9.0, 7.0, 7.0), (bx, by, 3.5), panel, root)
+    box("Base", (9.3, 7.3, 0.3), (bx, by, 0.15), stone, root)
+    box("RoofSlab", (9.4, 7.4, 0.35), (bx, by, 7.15), stone, root)
     front = by - 3.52
-    box("Door", (1.6, 0.1, 2.4), (bx, front, 1.35), door, root)
-    box("DoorFrame", (1.9, 0.08, 2.6), (bx, front + 0.03, 1.4), frame, root)
-    uvsphere("Knob", 0.06, (bx + 0.55, front - 0.07, 1.3), sun, root, 6, 4)
-    for i, x in enumerate((-4.8, -3.3, 0.3, 1.8)):
-        box(f"WinFrame_{i}", (1.2, 0.08, 1.2), (x, front + 0.02, 2.5), frame, root)
-        box(f"Win_{i}", (1.0, 0.1, 1.0), (x, front - 0.02, 2.5), windows[i], root)
-        box(f"WinBar_{i}", (0.06, 0.12, 1.0), (x, front - 0.04, 2.5), frame, root)
-    # 해님 장식 (지붕 박공)
-    sun_root = empty("SunDeco", (bx, front - 0.35, 5.0), root)
-    uvsphere("Sun", 0.5, (0, 0, 0), sun, sun_root, 10, 6, scale=(1, 0.4, 1))
-    for k in range(8):
-        a = k * math.pi / 4
-        p = Vector((math.cos(a) * 0.72, 0, math.sin(a) * 0.72))
-        c = cyl(f"Ray_{k}", 0.08, 0.0, 0.25, p, sun, sun_root, 4)
-        c.rotation_mode = "QUATERNION"
-        c.rotation_quaternion = p.to_track_quat("Z", "Y")
+    for i, x in enumerate((bx - 4.3, bx + 4.3)):  # 베이지 석재 모서리 기둥
+        box(f"StoneCol_{i}", (0.6, 0.25, 7.0), (x, front - 0.05, 3.5), stone, root)
+    box("StoneBand", (9.2, 0.2, 0.5), (bx, front - 0.05, 3.4), stone, root)          # 1·2층 사이 띠
+    box("GreenStrip", (1.2, 0.15, 6.0), (bx + 2.6, front - 0.06, 3.6), greeng, root)  # 초록 유리 세로 띠
+    # 1층 큰 유리창 + 문 + 빨간 차양
+    for i, x in enumerate((bx - 2.6, bx - 0.6)):
+        box(f"ShopWin_{i}", (1.7, 0.1, 1.8), (x, front - 0.03, 1.5), glass, root)
+    box("Door", (1.4, 0.1, 2.3), (bx + 1.0, front - 0.03, 1.3), door, root)
+    box("DoorFrame", (1.7, 0.08, 2.5), (bx + 1.0, front + 0.0, 1.35), frame, root)
+    a = box("Awning", (3.2, 1.1, 0.1), (bx + 1.0, front - 0.55, 2.75), awn, root)
+    a.rotation_euler = (math.radians(15), 0, 0)  # 바깥(−Y) 끝이 낮게
+    # 2층 창 (가로로 긴 창 두 개)
+    for i, x in enumerate((bx - 2.2, bx + 0.4)):
+        box(f"Win2_{i}", (2.2, 0.1, 1.3), (x, front - 0.03, 5.1), glass, root)
+        box(f"Win2Frame_{i}", (2.4, 0.08, 1.5), (x, front + 0.0, 5.1), frame, root)
+    uvsphere("Knob", 0.06, (bx + 1.5, front - 0.09, 1.25), sun, root, 6, 4)
     # 미끄럼틀 + 화단
     box("SlideTower", (0.8, 0.8, 1.6), (1.8, 4.5, 0.8), bluem, root)
     s = box("Slide", (0.6, 2.3, 0.1), (1.8, 3.3, 0.85), pinkm, root)

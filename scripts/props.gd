@@ -36,6 +36,10 @@ static func place(parent: Node3D, props: Array, kinds: Array) -> Array:
 				node = _clock(p)
 			"goal":
 				node = _goal()
+			"label":
+				node = _label(p)
+			"road_mark":
+				node = _road_mark(p)
 			_:
 				node = ModelLoader.instance(MODEL.get(p.kind, ""))
 		if node == null:
@@ -61,6 +65,75 @@ static func _text(text: String, size: int, pos: Vector3, color := Color.WHITE) -
 
 
 ## 가게 간판: 벽에 붙은 판(+Z가 길 쪽) 또는 기둥 간판
+## 어린이보호구역 노면 표시 (바닥에 눕힌 판·글자, 진행 방향에서 읽힘). "30": 빨간 원 안 흰 30, "zone_text": "어린이 보호구역"
+static func _road_mark(p: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var white := Color(0.95, 0.95, 0.93)
+	if p.mark == "30":
+		root.add_child(_disc(1.6, 0.035, white))
+		root.add_child(_disc(1.35, 0.04, Color(0.85, 0.15, 0.15)))
+		root.add_child(_flat_text("30", 0.045, 0.01, white))
+	else:
+		# 다가오는 쪽(-z)에서 먼저 "어린이", 그 너머 "보호구역"
+		var a := _flat_text("어린이", 0.045, 0.008, white)
+		a.position.z = -1.0
+		root.add_child(a)
+		var b := _flat_text("보호구역", 0.045, 0.008, white)
+		b.position.z = 1.0
+		root.add_child(b)
+	# 좁은 차선이면 표시를 줄여 차도 밖(연석·땅)으로 나가지 않게. 기준: 차선 4m ("보호구역" 글자 폭 ~4m)
+	var k := clampf((float(p.get("lane_w", 4.3)) - 0.3) / 4.0, 0.5, 1.0)
+	root.scale = Vector3(k, 1.0, k)
+	return root
+
+
+static func _disc(r: float, h: float, color: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var m := CylinderMesh.new()
+	m.top_radius = r
+	m.bottom_radius = r
+	m.height = 0.01
+	m.radial_segments = 24
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	m.material = mat
+	mi.mesh = m
+	mi.position.y = h
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## 바닥에 눕힌 글자: x축 -90°로 눕히고 y축 180° — 글자 위쪽이 진행 방향(+z), 다가오는 사람이 바로 읽음
+static func _flat_text(text: String, h: float, pixel: float, color: Color) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font = FONT
+	l.font_size = 128
+	l.pixel_size = pixel
+	l.modulate = color
+	l.outline_size = 0
+	l.double_sided = false
+	l.rotation = Vector3(-PI / 2, PI, 0)
+	l.position.y = h
+	return l
+
+
+## 건물 벽 큰 글자 (아파트 동 번호 등). 길 쪽 벽 맨 위 2m 아래.
+static func _label(p: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var l := Label3D.new()
+	l.text = str(p.text)
+	l.font = FONT
+	l.font_size = 256
+	l.pixel_size = 0.01  # 글자 높이 약 2.5m
+	l.modulate = Color(0.25, 0.27, 0.3)
+	l.outline_size = 0
+	l.double_sided = false
+	l.position = Vector3(0, float(p.get("h", 10.0)), 0)
+	root.add_child(l)
+	return root
+
+
 static func _sign(p: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	var w: float = p.get("w", 2.5)

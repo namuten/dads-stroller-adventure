@@ -1,0 +1,21 @@
+[
+  {"id": "1992204293644413966400000000", "wall": "tile_sky", "window": "band", "ground": "shop", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.21.png", "note": "출발 직후 오른쪽, 흰·하늘색 타일 + 둥근 유리 모서리, 1층 가게"},
+  {"id": "1992204298774413784700000000", "wall": "brick_brown", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.21.png", "note": "출발 직후 오른쪽 낮은 벽돌 건물(실외기)"},
+  {"id": "2005204347444413484800000000", "wall": "paint_blue", "window": "band", "ground": "shop", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.21.png", "note": "오른쪽 파란 외벽 건물 — 위치 확신 중간"},
+  {"id": "1998204343734413920200000000", "wall": "brick_brown", "window": "punched", "ground": "shop", "awning": "red", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "모퉁이 왼쪽 갈색 석재·빨간 차양 가게"},
+  {"id": "0000204363964414029000000000", "wall": "brick_red", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "논현로10길 왼쪽 적갈색 벽돌 빌라 줄"},
+  {"id": "0000204368644414082900000000", "wall": "brick_red", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "논현로10길 왼쪽 적갈색 벽돌 빌라 줄"},
+  {"id": "0000204374254414106000000000", "wall": "brick_red", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "논현로10길 왼쪽 적갈색 벽돌 빌라 줄"},
+  {"id": "0000204385094414221900000000", "wall": "brick_red", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "논현로10길 왼쪽 적갈색 벽돌 빌라 줄"},
+  {"id": "1994204371334413667300000000", "wall": "paint_yellow", "window": "band", "ground": "shop", "awning": "green", "photo": "스크린샷 2026-12-11 11.37.48.png", "note": "모퉁이 오른쪽 노란 외벽 식당(초록 간판)"},
+  {"id": "2005204478404414577400000000", "wall": "concrete_grey", "window": "band", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.38.28.png", "note": "서울포이초 새 교사동: 회색 콘크리트 + 주황 기둥"},
+  {"id": "0000204460624414056700000000", "wall": "stone_pink", "window": "band", "ground": "shop", "awning": "yellow", "photo": "스크린샷 2026-12-11 11.38.50.png", "note": "분홍 벽돌 상가, 1층 노란 차양"},
+  {"id": "2005204482674413980400000000", "wall": "concrete_grey", "window": "curtain", "ground": "shop", "awning": "none", "photo": "스크린샷 2026-12-11 11.38.50.png", "note": "초록 유리 외벽 사무실 건물"},
+  {"id": "2000204496314413931100000000", "wall": "stone_beige", "window": "punched", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.38.50.png", "note": "유리 건물 다음 베이지 석재 건물"},
+  {"id": "1997204544454413963500000000", "wall": "stone_beige", "window": "punched", "ground": "pilotis", "awning": "none", "photo": "스크린샷 2026-12-11 11.39.12.png", "note": "1층 필로티 주차(파란 테), 위층 크림색"},
+  {"id": "1990204560204414005200000000", "wall": "stone_beige", "window": "band", "ground": "shop", "awning": "none", "photo": "스크린샷 2026-12-11 11.39.28.png", "note": "베이지 타일 + 주황 띠 상가"},
+  {"id": "2001204574354414118700000000", "wall": "stone_beige", "window": "punched", "ground": "shop", "awning": "none", "photo": "스크린샷 2026-12-11 11.39.28.png", "note": "그다음 베이지 석재 건물"},
+  {"id": "1996204575024415270000000000", "wall": "brick_red", "window": "band", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.39.38.png", "note": "서울포이초 본관: 붉은 벽돌 4층"},
+  {"id": "0000204519894414519800000000", "wall": "brick_red", "window": "band", "ground": "same", "awning": "none", "photo": "스크린샷 2026-12-11 11.39.50.png", "note": "서울포이초 교문 뒤 붉은 벽돌 교사동"},
+  {"id": "osm:887930273", "wall": "apt_white", "window": "apt_grid", "ground": "same", "awning": "none", "label": "125", "photo": "스크린샷 2026-12-11 11.40.40.png", "note": "도착 단지 125동(위쪽에 동 번호)"}
+]

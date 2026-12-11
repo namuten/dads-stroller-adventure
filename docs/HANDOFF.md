@@ -1,4 +1,4 @@
-# 작업 인계 — 아빠의 등원 작전 (2026-12-10 기준)
+# 작업 인계 — 아빠의 등원 작전 (2026-12-11 기준)
 
 팀에서 이어서 작업하기 위한 정리. 새로 합류한 사람과 새 Claude 세션은 이 문서부터 읽으면 된다.
 
@@ -8,23 +8,33 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 다솔어린이집까지 간다. 핵심 목표는 **"배경이 실제 장소처럼 느껴질 것"**.
 
 - 저장소: `github.com/namuten/dads-stroller-adventure` (게임 폴더 = 저장소 루트 `stroller_game/`)
-- 작업 브랜치: `feature/real-map-background` (main 아님)
-- 웹 플레이(배포본, main 기준이라 아직 예전 직선 코스): https://namuten.github.io/dads-stroller-adventure/
+- 기본 브랜치: `master` (Pages 배포 기준). 실제 지도 작업은 PR #1로 master에 합쳐 배포 완료(2026-12-11).
+- 다음 작업 브랜치: `feature/background-realism` (master에서 새로 만듦)
+- 웹 플레이(배포본, 실제 지도 반영됨): https://namuten.github.io/dads-stroller-adventure/
+- 배포: `master`에 `web/**`가 바뀌어 push되면 `.github/workflows/pages.yml`이 돈다. **코드를 고쳤으면 `godot --headless --path . --export-release "Web" web/index.html`로 web/을 다시 빌드해 함께 커밋**해야 반영된다.
 
 ## 2. 현재 상태
 
 | 항목 | 상태 |
 |---|---|
-| 실제 지도 배경 1차 (Task 1~11) | 커밋·푸시 완료 `ad6ff4b` |
-| 그 뒤 사용자 피드백 반영 (아래 4장) | 커밋·푸시 완료 (이 문서와 같은 커밋) |
-| 테스트 | 모두 통과 (아래 6장) |
-| 화면 품질 | 스크린샷으로만 확인. 사람이 직접 플레이 확인 필요 |
-| 웹 FPS | 미확인 (브라우저에서 `index.html?fps` → 콘솔 `FPS: n`) |
+| 실제 지도 배경 + 피드백 반영 | master 합침·Pages 배포 완료 (PR #1) |
+| **조명·도로 바닥 (2026-12-11)** | 중립 주변광·약한 안개로 하얀 색감 해결. 사진 구간 2곳 어린이보호구역 빨간 포장·노란 횡단보도·"30"/"어린이 보호구역" 노면 글자. 학교 앞 흰 차도 해결. 설계 `docs/superpowers/specs/2026-12-11-light-and-road-design.md`, QA §10 |
+| **건물 모습 (2026-12-11)** | 길가 19채는 사용자 거리뷰 사진대로, 나머지 233채는 규칙. 외벽 셰이더(`world.gd` `WALL_SHADER`)가 창문·벽돌을 그림. 어린이집 모델 겉모습 사진처럼. 설계 `docs/superpowers/specs/2026-12-11-building-looks-design.md` |
+| **실제 건물 (2026-12-11, `feature/background-realism`)** | 국토부 GIS건물통합정보 240채 + OSM 보조 11채, 채움 건물 0. 철거된 개포시영아파트 제외(사용자 결정). 설계 `docs/superpowers/specs/2026-12-11-vworld-buildings-design.md`, QA `docs/background-replacement-qa.md`. **웹 플레이 FPS 사람 확인 필요** |
+| 학교 앞 담장 깜빡임 | 해결 — 담장을 인도 바깥으로 옮기고 한 장짜리 철망(다이아몬드 격자 셰이더) + 0.5m 턱 |
+| 웹 바닥 깜빡임 | 해결 — 평평한 지면을 그림자 안 드리우는 "Flat" 메시로 분리(`world.gd` `_split_flat_surfaces`). 학교 정면 시점에 약간 남음 |
+| 소리 | 전부 꺼둠(`audio.gd` `SOUND_ENABLED := false`), 새 음악 넣을 때 켜기 |
+| 웹 FPS (M2 Pro Chrome) | 평균 56.9, 최소 29, 은행나무 길 ~50. 나무 MultiMesh·부품 메시 합침·시작 전 렌더러 워밍업 |
+| 은행잎 카메라 가림 | 카메라 1.5~4.5m 안 잎은 디더로 사라지게 |
+| Jua 글꼴에 없는 글자(©, ↑, ·) | 직접 그림(`ui.gd` `draw_copyright`, 미니맵 북쪽 화살표) |
+| 테스트 | 모두 통과 |
 
-커밋 전 변경을 올릴 때 제안 메시지:
-```
-feat(map): add sidewalk start, crossing walk, signs and school look
-```
+## 2-1. 다음 작업: 배경을 더 현실감 있게
+
+사용자 요청(2026-12-11): **배경만 좀 더 현실감 있게.** 게임 규칙·UI·코스는 그대로 두고 지도 모습만 손본다.
+- 지도 파이프라인: OSM → `course.json` → `mesh_input.json` → Blender `tools/blender/build_map.py` → `assets/models/map/Map_00~06.glb`(100m 청크) + `data/props.json`.
+- 바꾼 뒤엔 웹(GL Compatibility) 화면·FPS도 확인: `--rendering-method gl_compatibility`로 실행하거나 web/ 빌드를 로컬 서버(127.0.0.1)에서 열기. 웹 FPS 30 이상 유지.
+- OSM에 없는 것을 넣으면 `estimated`/`source:"game"` 표시 + `docs/map-license.md`에 기록.
 
 ## 3. 게임 규칙 (사용자가 정한 것)
 
@@ -55,7 +65,10 @@ tools/gis/            Python(uv venv .venv, 3.12): OSM → 로컬 좌표 데이�
   config.json         출발 규칙·도착 좌표·학교 이름·사용자 확인 신호등·start_trim_m
   fetch_osm.py        OSMnx로 Overpass 1회 조회(캐시 data/osm/raw, git 제외) → data/osm/*.geojson
   build_course.py     → data/course.json (중심선·단면·구간·교차차량 경로·미니맵 정보)
-  mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판)
+  building_style.py   건물 모습 사전·규칙(연식·구조·용도) — data/building_styles.json(사진으로 맞춘 표)이 먼저
+  style_map.py        건물 모습 확인 지도(위에서 본 그림, 커밋하지 않음)
+  extract_buildings.py 국토부 SHP(data/buildings_kr/raw/, git 제외) → data/buildings_kr/buildings.geojson (주소 필드 제거)
+  mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판), data/map_credit.json(추가 출처)
   course.py, geo.py   순수 기하 함수 / 투영(출발점 중심 tmerc, x=동, z=−북)
 tools/blender/
   build_map.py        mesh_input.json → assets/models/map/Map_00~06.glb (청크 100m)
@@ -87,6 +100,7 @@ godot --headless --path . -- --autostart --autopilot --quit-at=120     # → FIN
 godot --headless --path . -- --autostart --speed=14 --quit-at=40      # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물 → FAILED reason=safety (t≈27)
 godot --headless --path . -- --autostart --start-s=205 --quit-at=40   # 은행나무 구간 장애물 → FAILED reason=safety
 # 지도 다시 만들기 (README "지도 데이터 다시 만들기" 참고)
+tools/gis/.venv/bin/python tools/gis/extract_buildings.py data/buildings_kr/raw/AL_D010_11_20261209.zip   # 원본은 공공데이터포털 "전국GIS건물통합정보" 서울
 tools/gis/.venv/bin/python tools/gis/build_course.py && tools/gis/.venv/bin/python tools/gis/mesh_input.py
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map
 godot --headless --path . --import
@@ -113,15 +127,15 @@ headless 종료 때 `ObjectDB instances leaked` 경고는 기존부터 있던 �
 
 ## 9. 다음 할 일 (후보)
 
-1. 지금 변경 커밋·푸시 → 사용자 플레이 피드백 (담장 깜빡임 해결됐는지 먼저)
-2. 웹 FPS 30 이상 확인
-3. 사용자 제안 남은 것: 도로명 표지판(교차로), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
-4. 실제 교문 위치·학교 층수·도로 폭을 사용자에게 받아 반영
-5. main에 합쳐 GitHub Pages 배포 (PR은 사용자 확인 후)
+1. 배경 현실감 개선 (위 2-1) — 실제 건물·건물 모습·조명/도로 바닥은 끝남. 남은 후보: 도로 폭 실측, 지형, 실제 보호구역 경계
+2. 사용자 제안 남은 것: 도로명 표지판(교차로), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
+3. 실제 교문 위치·학교 층수·도로 폭을 사용자에게 받아 반영
+4. 남은 웹 깜빡임(학교 정면 시점)·은행잎 디더 범위(1.0~3.0m로 줄일지)
 
 ## 10. 팀 작업 규칙 (사용자 전역 설정에서 온 것)
 
 - 답변·질문은 한국어.
-- `git commit`/`git push`/`gh pr create`는 사용자 확인 없이 실행하지 않는다(이번 1차 푸시는 사용자가 명시 허락). main 직접 push 금지, feature 브랜치에서 작업.
+- `git commit`/`git push`/`gh pr create`는 사용자 확인 없이 실행하지 않는다(이번 1차 푸시는 사용자가 명시 허락). master/main 직접 push 금지, feature 브랜치에서 작업. master 합치기는 rebase merge.
+- 팀원(tmux)을 쓸 때: 예전 코드와 비교는 `git worktree add`로만(메인 작업 폴더에서 stash/checkout 금지), 커밋 뒤 `git show --stat`으로 빠진 파일 확인.
 - 커밋 형식 `<type>(<scope>): <subject>` (subject 50자 이내, 소문자 시작, 마침표 없음), 왜 했는지는 body에.
 - `.env`·인증서·비밀키 커밋 금지.
