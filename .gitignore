@@ -15,3 +15,10 @@ __pycache__/
 # 개인 위치가 담긴 지도 캡처
 /스크린샷*.png
 /스크린샷*.png.import
+
+# API 키 (V-World 등)
+.env
+*.env
+
+# 국토부 건물 원본 SHP (공공데이터포털에서 받은 것)
+data/buildings_kr/raw/

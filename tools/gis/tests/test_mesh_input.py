@@ -1,3 +1,4 @@
+import json
 import math
 
 import pytest
@@ -266,3 +267,193 @@ def test_surface_layers_dirt_not_under_green():
     assert out["green"].intersection(out["dirt"]).area < 1e-6
     assert out["green"].area == pytest.approx(green_src.area - dirt_src.area, rel=1e-6)
     assert out["ground"].intersection(out["green"].union(out["dirt"])).area < 1e-6
+
+
+# ---------- 국토부 건물 (V-World 대체) ----------
+from shapely.geometry import MultiPolygon, mapping  # noqa: E402
+
+from mesh_input import (HEIGHT_DEFAULT, alignment_offsets, drop_daycare, merge_osm, molit_records,  # noqa: E402
+                        select_buildings)
+
+
+def _vw_feat(geom, floors=3, use="02003"):
+    return {"type": "Feature", "geometry": mapping(geom),
+            "properties": {"id": str(id(geom)), "floors": floors, "use_code": use, "use_name": None,
+                           "name": None, "source": "molit"}}
+
+
+def _vw(geom, floors=3, use="02003"):
+    return _vw_feat(geom, floors, use)
+
+
+def _osm_feat(geom, **props):
+    return {"type": "Feature", "geometry": mapping(geom), "properties": {"building": "yes", **props}}
+
+
+def _osm(geom):
+    return {"geom": geom, "height": 6.0, "kind": "other", "estimated": True, "source": "osm"}
+
+
+def test_molit_height_and_kind():
+    r = molit_records([_vw(box(0, 0, 10, 10), floors=5, use="02003")])[0]
+    assert (r["height"], r["kind"], r["estimated"], r["source"]) == (15.0, "house", False, "molit")
+    r = molit_records([_vw(box(0, 0, 10, 10), floors=15, use="02001")])[0]
+    assert (r["height"], r["kind"]) == (45.0, "apartment")
+    r = molit_records([_vw(box(0, 0, 10, 10), floors=0, use="03999")])[0]
+    assert (r["height"], r["kind"], r["estimated"]) == (HEIGHT_DEFAULT["commercial"], "commercial", True)
+    r = molit_records([_vw(box(0, 0, 10, 10), floors=0, use=None)])[0]
+    assert (r["height"], r["kind"], r["estimated"]) == (HEIGHT_DEFAULT["other"], "other", True)
+
+
+def test_merge_osm_keeps_only_disjoint():
+    vw = molit_records([_vw(box(0, 0, 10, 10), floors=3)])
+    out = merge_osm(vw, [_osm(box(1, 1, 9, 9)), _osm(box(50, 50, 60, 60))])
+    assert [r["source"] for r in out] == ["molit", "osm"] and out[1]["geom"].bounds[0] == 50
+
+
+def test_drop_daycare_keeps_neighbor():
+    recs = molit_records([_vw(box(0, 0, 20, 20)), _vw(box(18, 0, 60, 30))])   # 옆 큰 동은 겹침 < 30%
+    out = drop_daycare(recs, [box(0, 0, 20, 20)])
+    assert len(out) == 1 and out[0]["geom"].bounds[2] == 60
+
+
+def test_molit_multipolygon_and_hole():
+    g = MultiPolygon([box(0, 0, 10, 10).difference(box(3, 3, 6, 6)), box(20, 0, 25, 5)])
+    recs = molit_records([_vw(g, floors=4)])
+    chunks = build_chunks({}, recs, LineString([(0, 0), (0, -50)]))
+    rings = [b["poly"] for c in chunks for b in c["layers"]["buildings"]]
+    assert len(rings) >= 3 and all(Polygon(r).is_valid for r in rings)
+    assert all(b["source"] == "molit" for c in chunks for b in c["layers"]["buildings"])
+
+
+def test_alignment_offsets():
+    vw = molit_records([_vw(box(0, 0, 10, 10))])
+    assert alignment_offsets(vw, [_osm(box(1, 0, 11, 10)), _osm(box(100, 100, 110, 110))]) == [pytest.approx(1.0)]
+
+
+def test_fallback_without_molit():
+    recs, need_filler = select_buildings([_osm_feat(box(0, 0, 10, 10))], None)
+    assert need_filler is True and recs[0]["source"] == "osm"
+    recs, need_filler = select_buildings([], [_vw_feat(box(0, 0, 10, 10))])
+    assert need_filler is False and recs[0]["source"] == "molit"
+
+
+def test_alignment_ignores_part_whole_pairs():
+    # OSM 한 덩어리가 국토부 여러 동을 덮는 경우(같은 건물이 아님)는 위치 비교에서 뺀다
+    vw = molit_records([_vw(box(0, 0, 20, 10)), _vw(box(20, 0, 40, 10))])
+    assert alignment_offsets(vw, [_osm(box(0, 0, 40, 10))]) == []
+
+
+def test_map_credit_written_only_with_molit(tmp_path):
+    from mesh_input import write_credit
+    write_credit(tmp_path, "건물: 국토교통부 GIS건물통합정보")
+    assert json.loads((tmp_path / "map_credit.json").read_text()) == {"extra": "건물: 국토교통부 GIS건물통합정보"}
+    write_credit(tmp_path, None)
+    assert not (tmp_path / "map_credit.json").exists()
+
+
+def test_load_molit_requires_credit(tmp_path):
+    from mesh_input import load_molit
+    assert load_molit(tmp_path) == (None, None)
+    (tmp_path / "buildings.geojson").write_text(json.dumps({"features": [_vw_feat(box(0, 0, 1, 1))]}))
+    with pytest.raises(SystemExit, match="metadata"):
+        load_molit(tmp_path)
+    (tmp_path / "metadata.json").write_text(json.dumps({"credit": "건물: X"}))
+    feats, credit = load_molit(tmp_path)
+    assert len(feats) == 1 and credit == "건물: X"
+    (tmp_path / "buildings.geojson").write_text(json.dumps({"features": []}))
+    with pytest.raises(SystemExit, match="0건"):
+        load_molit(tmp_path)
+
+
+def test_alignment_shift_direction():
+    from mesh_input import alignment_shift
+    vw = molit_records([_vw(box(0, 0, 10, 10))])
+    assert alignment_shift(vw, [_osm(box(1, 0, 11, 10))]) == (pytest.approx(1.0), pytest.approx(0.0))
+
+
+# ---------- 어린이보호구역 (빨간 포장) ----------
+from mesh_input import crosswalk_stripes, zone_band, zone_marks  # noqa: E402
+
+
+def test_no_zones_unchanged():
+    c = _course([{"type": "crosswalk", "from": 40, "to": 46, "switch": True}], length=100.0)
+    assert zone_band(c, []).is_empty
+    white, yellow = crosswalk_stripes(c, [])
+    assert yellow == [] and len(white) == len(crosswalk_stripes(c, None)[0]) > 0
+
+
+def test_zone_clamped_to_course():
+    c = _course([], length=100.0)
+    band = zone_band(c, [{"from": 50, "to": 999}])
+    assert not band.is_empty and band.bounds[1] >= -101.0
+
+
+def test_zone_only_near_course():
+    c = _course([], length=100.0)
+    band = zone_band(c, [{"from": 0, "to": 100}])
+    assert band.contains(Point(0, -50)) and not band.contains(Point(10, -50))
+
+
+def test_stripes_alternate_in_zone():
+    c = _course([{"type": "crosswalk", "from": 40, "to": 46, "switch": True}], length=100.0)
+    white, yellow = crosswalk_stripes(c, [{"from": 30, "to": 60}])
+    assert len(yellow) > 0 and abs(len(yellow) - len(white)) <= 1
+
+
+def test_marks_avoid_crosswalk():
+    c = _course([{"type": "crosswalk", "from": 36, "to": 40}], length=100.0)
+    marks = zone_marks(c, [{"from": 30, "to": 90}])
+    s30 = [-m["z"] for m in marks if m["mark"] == "30"][0]
+    assert s30 >= 46 and all(m["source"] == "user-photo" and m["kind"] == "road_mark" for m in marks)
+    assert {m["mark"] for m in marks} == {"30", "zone_text"}
+
+
+def test_course_road_band_covers_car_lanes():
+    from mesh_input import course_road_band
+    c = _course([], length=100.0)
+    band = course_road_band(c)
+    assert band.contains(Point(2.25, -50)) and band.contains(Point(-2.25, -50))   # car_lanes ±2.25
+    assert not band.contains(Point(6.0, -50))                                      # 인도 쪽은 아님
+
+
+def test_zone_band_no_hole_at_sharp_turn():
+    # 직각으로 꺾이는 코스: 안쪽 모서리에서 띠가 꼬여 구멍이 나면 안 됨
+    pts = [[0.0, -float(i)] for i in range(51)] + [[float(i), -50.0] for i in range(1, 51)]
+    c = {"length": 100.0, "points": pts, "sections": [],
+         "cross": [{"from": 0.0, "to": 100.0, "lanes": [-7.5, -6.25, -5.0, -3.3], "road": [-4.5, 4.5],
+                    "sidewalk": [-8.0, -4.5], "car_lanes": []}]}
+    band = zone_band(c, [{"from": 0, "to": 100}], pad=2.5)
+    assert band.geom_type == "Polygon" and len(band.interiors) == 0
+    assert band.contains(Point(0.0, -48.0)) and band.contains(Point(2.0, -50.0))
+
+
+def test_double_center_has_no_end_loop():
+    from shapely.geometry import LineString, box
+    from mesh_input import double_center
+    d = double_center([LineString([(0, 0), (10, 0)])])
+    assert d.geom_type == "MultiPolygon" and len(d.geoms) == 2
+    assert d.intersection(box(10.01, -1, 11, 1)).is_empty  # 끝 너머로 둥근 고리 없음
+    assert d.intersection(box(-0.04, -0.04, 0.04, 0.04)).is_empty  # 가운데(원래 선 자리)는 비어 있음
+
+
+def test_marks_carry_lane_width():
+    marks = zone_marks(_course([], length=100.0), [{"from": 0, "to": 80}])
+    assert marks and all(m["lane_w"] > 0 for m in marks)
+
+
+def test_forecourt_band_covers_course_end():
+    from mesh_input import forecourt_band
+    c = _course([], length=100.0)
+    assert forecourt_band(c, None).is_empty
+    band = forecourt_band(c, {"last_m": 25, "half_width": 5.0})
+    assert abs(band.area - 25 * 10) < 5
+    end = c["points"][-1]
+    assert band.buffer(0.01).contains(Point(end[0], end[1]))
+
+
+def test_forecourt_band_extends_past_course_end():
+    from mesh_input import forecourt_band
+    c = _course([], length=100.0)
+    band = forecourt_band(c, {"last_m": 25, "half_width": 5.0, "past_m": 10.0})
+    assert abs(band.area - 35 * 10) < 5

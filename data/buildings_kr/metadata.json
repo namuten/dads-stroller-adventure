@@ -1,0 +1,16 @@
+{
+  "source_file": [
+    "AL_D010_11_20261209.zip"
+  ],
+  "base_date": "20261209",
+  "crs": "local tmerc (data/osm/map_metadata.json local_crs)",
+  "count": 240,
+  "credit": "건물: 국토교통부 GIS건물통합정보",
+  "license": "공공누리 제1유형(출처표시)",
+  "license_url": "https://www.kogl.or.kr/info/licenseType1.do",
+  "provider": "국토교통부 국가공간정보센터 — 공공데이터포털 전국GIS건물통합정보",
+  "stale_complexes": [
+    "개포시영아파트"
+  ],
+  "extracted_at": "2026-12-11T02:50:41+00:00"
+}

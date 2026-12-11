@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import statistics
 from pathlib import Path
 
 from shapely import affinity
@@ -318,7 +319,14 @@ def building_records(features: list[dict]) -> list[dict]:
         if p.get("amenity") in CHILDCARE:
             continue  # 도착 어린이집은 Godot에서 따로 세운다
         h, kind, est = building_height(p)
-        out.append({"geom": shape(f["geometry"]), "height": h, "kind": kind, "estimated": est, "source": "osm"})
+        try:
+            floors = int(float(p.get("building:levels")))
+        except (TypeError, ValueError):
+            floors = 0
+        name = (p.get("name") or "").strip()
+        out.append({"geom": shape(f["geometry"]), "height": h, "kind": kind, "estimated": est, "source": "osm",
+                    "id": f"osm:{p.get('osm_id')}", "floors": floors, "name": name, "use_code": None,
+                    "structure": None, "year": None, "is_apt": kind == "apartment"})
     return out
 
 
@@ -352,6 +360,153 @@ def clip_buildings(records: list[dict], corridor) -> list[dict]:
             r = {**r, "geom": g, "clipped": True}
         out.append(r)
     return out
+
+
+# ---------- 국토부 GIS건물통합정보 (data/buildings_kr, extract_buildings.py) ----------
+
+# 건축물 용도 코드 → kind. 5자리 먼저, 없으면 앞 2자리
+USE_KIND = {"02001": "apartment", "01": "house", "02": "house", "03": "commercial", "04": "commercial",
+            "07": "commercial", "14": "commercial", "10": "school"}
+OVERLAP = 0.3
+
+
+def _use_kind(code: str | None) -> str:
+    if not code:
+        return "other"
+    return USE_KIND.get(code[:5]) or USE_KIND.get(code[:2]) or "other"
+
+
+def molit_records(features: list[dict]) -> list[dict]:
+    """국토부 건물 → 레코드. 높이 = 지상층수 × 3m, 층수 없으면 종류 기본값(estimated)."""
+    out = []
+    for f in features:
+        p = f["properties"]
+        kind = _use_kind(p.get("use_code"))
+        floors = int(p.get("floors") or 0)
+        h, est = (floors * 3.0, False) if floors > 0 else (HEIGHT_DEFAULT[kind], True)
+        out.append({"geom": make_valid(shape(f["geometry"])), "height": h, "kind": kind, "estimated": est,
+                    "source": "molit", "floors": floors, "id": p.get("id"), "use_code": p.get("use_code"),
+                    "structure": p.get("structure"), "year": p.get("year"), "is_apt": bool(p.get("is_apt")),
+                    "name": p.get("name")})
+    return out
+
+
+def _overlap(a, b) -> float:
+    return a.intersection(b).area if a.intersects(b) else 0.0
+
+
+def merge_osm(vw: list[dict], osm: list[dict], overlap: float = OVERLAP) -> list[dict]:
+    """국토부 건물 + 어떤 국토부 건물과도 (겹친 면적 / OSM 면적) < overlap인 OSM 건물."""
+    keep = [o for o in osm if o["geom"].area > 0
+            and sum(_overlap(o["geom"], v["geom"]) for v in vw) / o["geom"].area < overlap]
+    return vw + keep
+
+
+def drop_daycare(records: list[dict], kid_geoms: list, overlap: float = OVERLAP) -> list[dict]:
+    """도착 어린이집과 (겹친 면적 / 건물 면적) ≥ overlap인 건물을 뺀다 — 어린이집은 Godot이 따로 세운다."""
+    return [r for r in records
+            if r["geom"].area == 0 or sum(_overlap(r["geom"], k) for k in kid_geoms) / r["geom"].area < overlap]
+
+
+def alignment_offsets(vw: list[dict], osm: list[dict], iou: float = 0.7) -> list[float]:
+    """같은 건물로 볼 만한(IoU ≥ iou) 국토부–OSM 쌍의 중심 거리. 한 덩어리가 여러 동을 덮는 쌍은 뺀다."""
+    out = []
+    for o in osm:
+        for v in vw:
+            a = _overlap(o["geom"], v["geom"])
+            if a > 0 and a / o["geom"].union(v["geom"]).area >= iou:
+                out.append(o["geom"].centroid.distance(v["geom"].centroid))
+    return out
+
+
+def apply_styles(records: list[dict], table: dict) -> list[dict]:
+    """건물마다 모습(style)을 붙인다: 사진 표(building_styles.json)가 먼저, 없으면 데이터 규칙.
+    OSM 아파트 이름이 숫자(동 번호)면 규칙으로 label을 붙인다. 표의 id가 데이터에 없으면 경고만."""
+    from building_style import style_for
+    ids = {str(r.get("id")) for r in records}
+    for k in table:
+        if k not in ids:
+            print(f"경고: building_styles.json의 id {k}가 건물 데이터에 없음 — 무시")
+    out = []
+    for r in records:
+        s = style_for(r, table)
+        name = r.get("name") or ""
+        if "label" not in s and r.get("source") == "osm" and r.get("kind") == "apartment" and name.isdigit():
+            s["label"] = name
+        out.append({**r, "style": s})
+    return out
+
+
+def label_props(records: list[dict], course: dict) -> list[dict]:
+    """style.label(동 번호 등) → 길 쪽 벽 맨 위 2m 아래 글자 소품."""
+    cg = CourseGeom(course)
+    out = []
+    for r in records:
+        text = r.get("style", {}).get("label")
+        if not text:
+            continue
+        g = max(_polys(r["geom"]), key=lambda q: q.area)
+        ring = g.exterior
+        q = cg.line.interpolate(cg.line.project(g.centroid))
+        d = ring.project(q)
+        e = ring.interpolate(d)
+        a, b = ring.interpolate(max(0.0, d - 0.3)), ring.interpolate(min(ring.length, d + 0.3))
+        tx, tz = b.x - a.x, b.y - a.y
+        n = math.hypot(tx, tz) or 1.0
+        nx, nz = -tz / n, tx / n
+        if (q.x - e.x) * nx + (q.y - e.y) * nz < 0:
+            nx, nz = -nx, -nz
+        out.append({"kind": "label", "text": text, "x": round(e.x + nx * 0.2, 3), "z": round(e.y + nz * 0.2, 3),
+                    "yaw": round(math.atan2(nx, nz), 4), "h": round(float(r["height"]) - 2.0, 2),
+                    "source": r["style"]["source"]})
+    return out
+
+
+def write_credit(data_dir: Path, credit: str | None) -> None:
+    """Godot이 OSM 출처 다음에 그릴 추가 출처(data/map_credit.json). 국토부 건물을 안 쓰면 지운다."""
+    f = data_dir / "map_credit.json"
+    if credit:
+        f.write_text(json.dumps({"extra": credit}, ensure_ascii=False))
+    else:
+        f.unlink(missing_ok=True)
+
+
+def alignment_shift(vw: list[dict], osm: list[dict], iou: float = 0.7) -> tuple[float, float]:
+    """같은 건물 쌍(alignment_offsets와 같은 기준)에서 국토부→OSM 평균 이동 (dx, dz)."""
+    d = []
+    for o in osm:
+        for v in vw:
+            a = _overlap(o["geom"], v["geom"])
+            if a > 0 and a / o["geom"].union(v["geom"]).area >= iou:
+                oc, vc = o["geom"].centroid, v["geom"].centroid
+                d.append((oc.x - vc.x, oc.y - vc.y))
+    if not d:
+        return (0.0, 0.0)
+    return (sum(x for x, _ in d) / len(d), sum(z for _, z in d) / len(d))
+
+
+def load_molit(data_dir: Path) -> tuple[list[dict] | None, str | None]:
+    """data/buildings_kr의 (건물 피처, 출처 문구). 파일이 없으면 (None, None) — 대체 경로.
+    건물이 있는데 metadata·출처가 없거나, 건물이 0건이면 멈춘다(출처 없는 건물·조용한 대체 방지)."""
+    f = data_dir / "buildings.geojson"
+    if not f.exists():
+        return None, None
+    feats = json.loads(f.read_text())["features"]
+    if not feats:
+        raise SystemExit(f"{f}에 건물이 0건입니다 — extract_buildings.py를 다시 돌리거나 파일을 지우세요")
+    m = data_dir / "metadata.json"
+    credit = json.loads(m.read_text()).get("credit") if m.exists() else None
+    if not credit:
+        raise SystemExit(f"{m}(출처 credit)가 없습니다 — extract_buildings.py를 다시 돌리세요")
+    return feats, credit
+
+
+def select_buildings(osm_feats: list[dict], molit_feats: list[dict] | None) -> tuple[list[dict], bool]:
+    """(건물 레코드, 채움 건물 필요 여부). 국토부 데이터가 없으면 예전처럼 OSM + 채움."""
+    osm = building_records(osm_feats)
+    if not molit_feats:
+        return osm, True
+    return merge_osm(molit_records(molit_feats), osm), False
 
 
 def filler_buildings(course: dict, blocked: list, seed: int = 7, rows: int = 2, step: float = 14.0) -> list[dict]:
@@ -481,6 +636,8 @@ def build_chunks(layers: dict, buildings: list[dict], route: LineString, size: f
                 chunk(cid(q))["layers"].setdefault("buildings", []).append(
                     {"poly": _ring(q), "height": b["height"], "kind": b["kind"],
                      "estimated": b["estimated"], "source": b.get("source", "osm"),
+                     **({"style": {k: v for k, v in b["style"].items() if k != "label"}} if b.get("style") else {}),
+                     "front": [round(c, 2) for c in route.interpolate(route.project(q.centroid)).coords[0]],
                      **({"clipped": True} if b.get("clipped") else {})})
     return [chunks[i] for i in sorted(chunks)]
 
@@ -492,28 +649,152 @@ def _load(name):
     return json.loads(p.read_text())["features"] if p.exists() else []
 
 
-def crosswalk_stripes(course: dict) -> list[Polygon]:
+def _in_zone(s: float, zones: list[dict] | None) -> bool:
+    return any(z["from"] <= s <= z["to"] for z in (zones or []))
+
+
+def crosswalk_stripes(course: dict, zones: list[dict] | None = None) -> tuple[list[Polygon], list[Polygon]]:
+    """(흰 줄, 노란 줄). 어린이보호구역(zones) 안 횡단보도는 줄을 노랑·흰 번갈아(짝수 번째 노랑), 밖은 모두 흰색."""
     cg = CourseGeom(course)
-    out = []
+    white, yellow = [], []
     for sec in course["sections"]:
         if sec["type"] != "crosswalk":
             continue
         e = cg.cross(sec["from"] + 0.01)
+        zone = _in_zone((sec["from"] + sec["to"]) / 2, zones)
+        lines = []
         if sec.get("switch") and e.get("road"):
             mid = (sec["from"] + sec["to"]) / 2
             half = e["road"][1]
             o = -half + 0.5
             while o <= half - 0.5 + 1e-9:
-                a, b = cg.pos(mid - CROSSWALK_W / 2, o), cg.pos(mid + CROSSWALK_W / 2, o)
-                out.append(LineString([a, b]).buffer(0.25, cap_style="flat"))
+                lines.append(LineString([cg.pos(mid - CROSSWALK_W / 2, o), cg.pos(mid + CROSSWALK_W / 2, o)]))
                 o += 1.0
         else:
             center = sum(e["lanes"]) / len(e["lanes"])
             s = sec["from"] + 0.5
             while s <= sec["to"] - 0.25:
-                a, b = cg.pos(s, center - CROSSWALK_W / 2), cg.pos(s, center + CROSSWALK_W / 2)
-                out.append(LineString([a, b]).buffer(0.25, cap_style="flat"))
+                lines.append(LineString([cg.pos(s, center - CROSSWALK_W / 2), cg.pos(s, center + CROSSWALK_W / 2)]))
                 s += 1.0
+        for i, ln in enumerate(lines):
+            (yellow if zone and i % 2 == 0 else white).append(ln.buffer(0.25, cap_style="flat"))
+    return white, yellow
+
+
+def _strip(left: list, right: list):
+    """단면 점 목록 → 조각 사각형들의 합집합 (한 다각형으로 이으면 꺾이는 곳 안쪽에서 꼬여 구멍이 생김)."""
+    quads = []
+    for i in range(len(left) - 1):
+        q = make_valid(Polygon([left[i], left[i + 1], right[i + 1], right[i]])).buffer(0.01)
+        if not q.is_empty:
+            quads.append(q)
+    return unary_union(quads).buffer(-0.01) if quads else Polygon()
+
+
+def zone_band(course: dict, zones: list[dict], pad: float = 1.0, step: float = 0.5):
+    """어린이보호구역 구간마다 코스를 따라가는 띠(폭 = 차도 반폭 + pad). 코스 길이를 넘는 구간은 자른다."""
+    cg = CourseGeom(course)
+    L = cg.line.length
+    parts = []
+    for z in zones or []:
+        a, b = max(0.0, float(z["from"])), min(L, float(z["to"]))
+        if b - a < step:
+            continue
+        left, right = [], []
+        s = a
+        while s <= b + 1e-9:
+            e = cg.cross(min(s, L)) or {}
+            half = (e.get("road") or [-1.5, 1.5])[1] + pad
+            left.append(cg.pos(s, -half))
+            right.append(cg.pos(s, half))
+            s += step
+        if s - step < b - 1e-6:  # 마지막 표본이 구간 끝에 못 미치면 끝점을 더함
+            e = cg.cross(b) or {}
+            half = (e.get("road") or [-1.5, 1.5])[1] + pad
+            left.append(cg.pos(b, -half))
+            right.append(cg.pos(b, half))
+        parts.append(_strip(left, right))
+    return unary_union(parts) if parts else Polygon()
+
+
+def course_road_band(course: dict, step: float = 0.5):
+    """게임 코스 단면의 차도(road 오프셋) 띠 — 차가 다니는 자리. OSM 도로선과 어긋난 곳도 차도 면이 깔리게."""
+    cg = CourseGeom(course)
+    L = cg.line.length
+    left, right = [], []
+    s = 0.0
+    while s <= L + 1e-9:
+        e = cg.cross(min(s, L)) or {}
+        r = e.get("road")
+        if r:
+            left.append(cg.pos(s, r[0]))
+            right.append(cg.pos(s, r[1]))
+        s += step
+    if len(left) < 2:
+        return Polygon()
+    return _strip(left, right)
+
+
+def forecourt_band(course: dict, fc: dict | None, step: float = 0.5):
+    """어린이집 앞마당 포장: 코스 마지막 last_m 미터를 따라 폭 ±half_width 띠. 설정이 없으면 빈 다각형."""
+    if not fc:
+        return Polygon()
+    cg = CourseGeom(course)
+    L = cg.line.length
+    a, half = max(0.0, L - float(fc["last_m"])), float(fc["half_width"])
+    left, right = [], []
+    s = a
+    while s < L:
+        left.append(cg.pos(s, -half))
+        right.append(cg.pos(s, half))
+        s += step
+    fx, fz = cg.fwd(L)
+    for d in (0.0, float(fc.get("past_m", 0.0))):  # 코스 끝 너머 건물 앞까지 곧게 연장
+        for side, out in ((-half, left), (half, right)):
+            x, z = cg.pos(L, side)
+            out.append((x + fx * d, z + fz * d))
+    return _strip(left, right) if len(left) >= 2 else Polygon()
+
+
+def double_center(lines) -> "Polygon":
+    """중앙선 노란 두 줄: 원래 선을 ±0.1m 평행 이동한 두 선(폭 0.1m, 끝은 평평). 끝에서 고리로 닫히지 않게."""
+    parts = []
+    for ln in lines:
+        for g in getattr(ln, "geoms", [ln]):
+            if g.length <= 0:
+                continue
+            for d in (-0.1, 0.1):
+                parts.append(g.offset_curve(d).buffer(0.05, cap_style="flat"))
+    return unary_union(parts) if parts else Polygon()
+
+
+def zone_marks(course: dict, zones: list[dict]) -> list[dict]:
+    """구간 진입 쪽 노면 표시: 빨간 원 "30"(s+8), "어린이 보호구역" 글자(s+12). 횡단보도 ±5m 안이면 그 뒤 6m로.
+    위치는 걷는 쪽 반대 차선 가운데. 출처는 사용자 사진, 위치는 추정."""
+    cg = CourseGeom(course)
+    L = cg.line.length
+    xw = [(x["from"], x["to"]) for x in course["sections"] if x["type"] == "crosswalk"]
+
+    def clear(s):
+        for f, t in xw:
+            if f - 5.0 <= s <= t + 5.0:
+                return clear(t + 6.0)
+        return s
+
+    out = []
+    for z in zones or []:
+        s30 = clear(max(0.0, float(z["from"])) + 8.0)
+        for mark, s in (("30", s30), ("zone_text", clear(s30 + 4.0))):
+            if s > min(L, float(z["to"])) - 1.0:
+                continue
+            e = cg.cross(s) or {}
+            half = (e.get("road") or [-1.5, 1.5])[1]
+            sw = e.get("sidewalk") or [-1.0]
+            walk_side = 1.0 if sum(sw) > 0 else -1.0
+            x, zz = cg.pos(s, -walk_side * half / 2)
+            fx, fz = cg.fwd(s)
+            out.append({"kind": "road_mark", "mark": mark, "x": round(x, 3), "z": round(zz, 3), "lane_w": round(half, 2),
+                        "yaw": round(math.atan2(fx, fz), 4), "source": "user-photo", "estimated": True})
     return out
 
 
@@ -535,7 +816,7 @@ def main() -> None:
     route = LineString(course["points"])
     extent = route.buffer(100.0)
 
-    road_geoms, walk_geoms, marks = [], [], []
+    road_geoms, walk_geoms, marks, center_lines = [], [], [], []
     route_buf = route.buffer(2.0)
     for f in _load("roads"):
         line = shape(f["geometry"])
@@ -548,14 +829,29 @@ def main() -> None:
             walk_geoms.append(line.buffer(w / 2 + SIDEWALK_W, cap_style="flat"))
         if hw in BIG_ROADS:
             marks.append(line.buffer(0.1, cap_style="flat"))
+            center_lines.append(line)
     for f in _load("sidewalks"):
         walk_geoms.append(shape(f["geometry"]).buffer(1.0, cap_style="flat"))
-    road = unary_union(road_geoms).intersection(extent)
-    stripes = unary_union(crosswalk_stripes(course))
+    cfg = json.loads((Path(__file__).with_name("config.json")).read_text())
+    zones = cfg.get("school_zones", [])
+    court = forecourt_band(course, cfg.get("forecourt"))
+    if not court.is_empty and walk_geoms:  # 넓힌 앞마당이 길가 인도를 덮지 않게
+        court = court.difference(unary_union(walk_geoms))
+    road = unary_union(road_geoms + [course_road_band(course), court]).intersection(extent)
+    white_st, yellow_st = crosswalk_stripes(course, zones)
+    stripes = unary_union(white_st + yellow_st)
+    band = zone_band(course, zones, pad=2.5)  # OSM 도로가 코스 차도보다 넓거나 비켜 있는 곳까지 덮게
+    if not court.is_empty:  # 앞마당은 어린이보호구역 안(사진 3) — 빨간 포장
+        band = unary_union([band, court.buffer(0.5)])
+    road_zone = road.intersection(band) if not band.is_empty else Polygon()
+    road_plain = road.difference(band) if not band.is_empty else road
     walk = unary_union(walk_geoms).intersection(extent).difference(road)
     curb = walk.intersection(road.buffer(0.2))
     walk = walk.difference(curb)
     marking = unary_union(marks).intersection(road).difference(stripes.buffer(1.5))
+    if not band.is_empty:  # 보호구역 안 중앙선은 노란 두 줄
+        double = double_center(center_lines)
+        marking = unary_union([marking.difference(band), double.intersection(band).intersection(road)]).difference(stripes.buffer(1.5))
 
     areas = _load("areas")
     green_src = unary_union([shape(a["geometry"]) for a in areas if a["properties"].get("kind") in GREEN_KINDS
@@ -567,13 +863,26 @@ def main() -> None:
     bfeats = _load("buildings")
     school_name = json.loads((Path(__file__).with_name("config.json")).read_text())["school_name"]
     school = next((shape(a["geometry"]) for a in areas if a["properties"].get("name") == school_name), None)
-    osm_bld = style_school(clip_buildings(building_records(bfeats), walking_corridor(course, margin=1.0)), school)
     kid_geoms = [shape(f["geometry"]) for f in bfeats if f["properties"].get("amenity") in CHILDCARE]
+    molit_feats, credit = load_molit(ROOT / "data" / "buildings_kr")
+    align = None
+    if molit_feats:
+        offs = alignment_offsets(molit_records(molit_feats), building_records(bfeats))
+        if len(offs) < 3:
+            print(f"경고: 위치 비교할 OSM–국토부 건물 쌍이 {len(offs)}개뿐")
+        else:
+            align = round(statistics.median(offs), 2)
+            if align > 2.0:
+                dx, dz = alignment_shift(molit_records(molit_feats), building_records(bfeats))
+                raise SystemExit(f"국토부 건물과 OSM 건물 위치가 어긋남: 중심 거리 중앙값 {align}m ({len(offs)}쌍), "
+                                 f"국토부→OSM 평균 이동 동쪽 {dx:+.2f}m, 북쪽 {-dz:+.2f}m")
+    picked, need_filler = select_buildings(bfeats, molit_feats)
+    osm_bld = drop_daycare(style_school(clip_buildings(picked, walking_corridor(course, margin=1.0)), school), kid_geoms)
     school_like = [shape(a["geometry"]) for a in areas if a["properties"].get("kind") in ("school", *GREEN_KINDS, *DIRT_KINDS)
                    and shape(a["geometry"]).geom_type in ("Polygon", "MultiPolygon")]
     blocked = ([road.buffer(1.0), walk.buffer(1.0)] + [b["geom"].buffer(2.0) for b in osm_bld]
                + [g.buffer(15.0) for g in kid_geoms] + school_like + [extent.exterior.buffer(5.0)])
-    fill = [b for b in filler_buildings(course, blocked) if extent.contains(Polygon(b["poly"]))]
+    fill = [b for b in filler_buildings(course, blocked) if extent.contains(Polygon(b["poly"]))] if need_filler else []
 
     # 학교: 길 쪽 담장 + 교문(가장 긴 은행나무 구간 가운데), 교명 간판·시계, 운동장 골대
     school_props, fence_polys, fence_lines = [], [], []
@@ -608,9 +917,13 @@ def main() -> None:
                     school_props.append({"kind": "goal", "x": round(pos[0], 3), "z": round(pos[1], 3),
                                          "yaw": _yaw_to(pos, (c.x, c.y)), "source": "game"})
 
-    layers = {"road": [road], "sidewalk": [walk], "curb": [curb], "crosswalk_stripe": [stripes],
+    layers = {"road": [road_plain], "road_zone": [road_zone], "sidewalk": [walk], "curb": [curb],
+              "crosswalk_stripe": [unary_union(white_st)], "crosswalk_stripe_yellow": [unary_union(yellow_st)],
               "marking": [marking], "green": [green], "dirt": [dirt], "ground": [ground], "fence": fence_polys}
-    chunks = build_chunks(layers, osm_bld + fill, route, lines={"fence_line": fence_lines})
+    from building_style import load_styles
+    fill = [{**b, "id": f"game:{i}"} for i, b in enumerate(fill)]
+    styled = apply_styles(osm_bld + fill, load_styles(ROOT / "data" / "building_styles.json"))
+    chunks = build_chunks(layers, styled, route, lines={"fence_line": fence_lines})
     (OSM / "mesh_input.json").write_text(json.dumps({"chunks": chunks, "source": course["source"],
                                                      # 담장 선 = OSM 학교 경계, 걷는 길 띠 안쪽은 바깥으로 밀어냄
                                                      "fence": {"source": "game", "estimated": True}},
@@ -619,14 +932,20 @@ def main() -> None:
     sig = signal_props(course)
     gk = ginkgo_props(course)
     signs = poi_signs(_load("pois"), [b["geom"] for b in osm_bld] + [Polygon(f["poly"]) for f in fill], course)
-    props = gk + sig + lamp_props(course, sig + gk) + signs + school_props
+    props = gk + sig + lamp_props(course, sig + gk) + signs + school_props + label_props(styled, course) + zone_marks(course, zones)
+    write_credit(ROOT / "data", credit)
     (ROOT / "data" / "props.json").write_text(json.dumps(props, ensure_ascii=False, separators=(",", ":")))
     n_b = sum(len(c["layers"].get("buildings", [])) for c in chunks)
     print(json.dumps({"chunks": len(chunks), "buildings": n_b, "osm_buildings": len(osm_bld), "filler": len(fill),
                       "clipped": sum(1 for b in osm_bld if b.get("clipped")),
                       "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp", "sign", "gate", "clock", "goal")},
                       "elementary": sum(b["kind"] == "elementary" for b in osm_bld),
-                      "stripes": len(crosswalk_stripes(course))}, ensure_ascii=False))
+                      "molit_buildings": sum(b["source"] == "molit" for b in osm_bld),
+                      "osm_kept": sum(b["source"] == "osm" for b in osm_bld),
+                      "estimated_height": sum(bool(b["estimated"]) for b in osm_bld), "align_median_m": align,
+                      "stripes": len(white_st) + len(yellow_st), "yellow_stripes": len(yellow_st),
+                      "zone_area_m2": round(road_zone.area, 1), "road_marks": sum(p["kind"] == "road_mark" for p in props)},
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

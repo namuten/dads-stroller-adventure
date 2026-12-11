@@ -14,11 +14,14 @@ var _panel: PanelContainer
 var _title: Label
 var _body: Label
 var _credit: Control
+var _credit_extra: Label
 ## 실제 지도 코스면 시작·도착 패널에 OSM 출처를 표시 (main이 설정)
 var map_credit := false
 ## 출처 문구 "Map data © OpenStreetMap contributors". 웹 글꼴(Jua)에 © 글자가 없어 □로 보이므로 ©는 직접 그린다
 const CREDIT_PRE := "Map data"
 const CREDIT_POST := "OpenStreetMap contributors"
+## OSM 외 추가 출처(국토부 건물 등) — mesh_input.py가 쓰는 data/map_credit.json {"extra": "..."}
+const CREDIT_EXTRA_PATH := "res://data/map_credit.json"
 const FONT := preload("res://assets/fonts/Jua-Regular.ttf")
 var _button: Button
 var _hint: Label
@@ -80,6 +83,9 @@ func _ready() -> void:
 	box.add_child(_hint)
 	_credit = _credit_row(13, TEXT.lightened(0.45))
 	box.add_child(_credit)
+	_credit_extra = _label(13, TEXT.lightened(0.45))
+	_credit_extra.text = extra_credit()
+	box.add_child(_credit_extra)
 	hide_panel()
 
 
@@ -115,6 +121,7 @@ func _show(p_action: String, title: String, body: String, button: String, hint: 
 	_button.text = button
 	_hint.text = hint
 	_credit.visible = map_credit and p_action in ["start", "restart"]
+	_credit_extra.visible = _credit.visible and _credit_extra.text != ""
 	visible = true
 	_button.grab_focus()
 	# 살짝 튀어나오는 등장 연출
@@ -139,6 +146,14 @@ func _credit_row(size: int, color: Color) -> HBoxContainer:
 	post.text = CREDIT_POST
 	row.add_child(post)
 	return row
+
+
+## 추가 출처 문구 (파일 없으면 "")
+static func extra_credit() -> String:
+	if not FileAccess.file_exists(CREDIT_EXTRA_PATH):
+		return ""
+	var d = JSON.parse_string(FileAccess.get_file_as_string(CREDIT_EXTRA_PATH))
+	return str(d.get("extra", "")) if d is Dictionary else ""
 
 
 ## © 기호: 원 + 가운데 c (글꼴에 © 글자가 없어서). 미니맵에서도 쓴다

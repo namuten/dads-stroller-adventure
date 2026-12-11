@@ -26,8 +26,15 @@ const LAYER_PLAYER := 1
 
 ## 웹(Compatibility 렌더러)용 조명 보정값
 const COMPAT_SUN_ENERGY := 0.15
-const COMPAT_AMBIENT_ENERGY := 0.8
-const COMPAT_EXPOSURE := 0.9
+const COMPAT_AMBIENT_ENERGY := 0.4
+const COMPAT_EXPOSURE := 0.85
+## 조명 (Forward+). 사용자 거리뷰 사진 비교로 맞춤
+const SUN_ENERGY := 0.9
+const AMBIENT_COLOR := Color(0.78, 0.77, 0.74)
+const AMBIENT_ENERGY := 0.6
+const FOG_DENSITY := 0.0025
+const SATURATION := 1.2
+const CONTRAST := 1.05
 
 const Course = preload("res://scripts/course.gd")
 const Props = preload("res://scripts/props.gd")
@@ -69,7 +76,14 @@ func _build_map() -> void:
 	asphalt.uv1_scale = Vector3(0.25, 0.25, 0.25)
 	# 학교 담장 위 철망: 마름모 격자를 잘라내 그린다(반투명 정렬 문제 없음, 양면)
 	var fence := _fence_material()
-	var override := {"Paving": paving, "Asphalt": asphalt, "Fence": fence}
+	# 어린이보호구역 빨간 포장(아스팔트와 같은 잡음 무늬) + 노란 횡단보도 줄 — 사용자 거리뷰 사진
+	var asphalt_red := _asphalt_material(Color(0.46, 0.19, 0.17), Color(0.58, 0.27, 0.24))
+	asphalt_red.uv1_triplanar = true
+	asphalt_red.uv1_world_triplanar = true
+	asphalt_red.uv1_scale = Vector3(0.25, 0.25, 0.25)
+	var stripe_yellow := _flat(Color(0.95, 0.75, 0.1))
+	var override := {"Paving": paving, "Asphalt": asphalt, "Fence": fence, "AsphaltRed": asphalt_red,
+		"StripeYellow": stripe_yellow}
 	var n := 0
 	for f in _map_files():
 		var scene := load(MAP_DIR + f) as PackedScene
@@ -85,13 +99,15 @@ func _build_map() -> void:
 				var m := mesh.surface_get_material(i)
 				if m and override.has(m.resource_name):
 					mi.set_surface_override_material(i, override[m.resource_name])
+				elif m and m.resource_name.begins_with("Wall_"):
+					mi.set_surface_override_material(i, _wall_material(m.resource_name))
 			_split_flat_surfaces(mi)  # 재질 교체 뒤에 (교체된 재질을 그대로 옮김)
-	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal"])
+	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal", "label", "road_mark"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
 
 
 ## 바닥 판(도로·인도·잔디 등) 재질 이름. 이 표면들은 그림자를 드리우지 않게 따로 뗀다.
-const FLAT_MATS := ["Ground", "Dirt", "Asphalt", "Marking", "Stripe", "Paving", "Curb", "Grass"]
+const FLAT_MATS := ["Ground", "Dirt", "Asphalt", "Marking", "Stripe", "Paving", "Curb", "Grass", "AsphaltRed", "StripeYellow"]
 
 
 ## 지도 청크는 모든 층이 한 메시라, 웹(Compatibility) 렌더러에서 바닥 판이 스스로에게 그림자를 드리워
@@ -152,18 +168,25 @@ func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	# 하늘 주변광은 하늘색이라 인도·땅이 푸르스름하게 바래 보임 → 중립 색 주변광
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = AMBIENT_COLOR
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.85, 0.92, 1.0)
-	env.fog_density = 0.006
+	# 사진처럼 맑은 낮, 색이 또렷하게: 안개 옅게, 하늘 주변광 낮추고 채도·대비 조금 올림
+	env.fog_density = FOG_DENSITY
+	env.ambient_light_energy = AMBIENT_ENERGY
+	env.adjustment_enabled = true
+	env.adjustment_saturation = SATURATION
+	env.adjustment_contrast = CONTRAST
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_energy = 1.2
+	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 60.0
 	# 얇은 벽(담장 등)에 생기는 그림자 줄무늬 깜빡임 줄이기
@@ -370,6 +393,124 @@ void fragment() {
 """
 
 
+## 건물 외벽: 재질 이름 Wall_<wall>__<window> (build_map.py). 벽 색·벽돌 줄눈은 wall, 창 모양은 window.
+## 색은 사용자 거리뷰 사진 평균색을 Low Poly 톤으로 맞춘 값.
+const WALL_LOOKS := {
+	"brick_red": [Color(0.55, 0.24, 0.17), true], "brick_brown": [Color(0.45, 0.3, 0.22), true],
+	"tile_white": [Color(0.9, 0.89, 0.85), false], "tile_sky": [Color(0.72, 0.84, 0.9), false],
+	"stone_beige": [Color(0.82, 0.75, 0.62), false], "stone_pink": [Color(0.82, 0.62, 0.55), true],
+	"paint_blue": [Color(0.45, 0.55, 0.85), false], "panel_terracotta": [Color(0.62, 0.27, 0.18), false],
+	"concrete_grey": [Color(0.66, 0.68, 0.69), false], "apt_white": [Color(0.93, 0.93, 0.91), false],
+	"paint_yellow": [Color(0.9, 0.76, 0.4), false],
+}
+## window → [모드, 창 폭, 창 높이, 가로 간격, 창 아래 높이]
+const WINDOW_LOOKS := {
+	"punched": [0, 1.2, 1.3, 2.8, 0.9], "band": [1, 1.0, 1.2, 1.6, 0.9],
+	"curtain": [2, 1.5, 2.6, 1.5, 0.2], "apt_grid": [3, 1.7, 1.5, 2.4, 0.8],
+}
+var _wall_cache := {}
+var _wall_shader: Shader
+
+
+func _wall_material(mat_name: String) -> ShaderMaterial:
+	if _wall_cache.has(mat_name):
+		return _wall_cache[mat_name]
+	if _wall_shader == null:
+		_wall_shader = Shader.new()
+		_wall_shader.code = WALL_SHADER
+	var parts := mat_name.substr(5).split("__")
+	var wall: Array = WALL_LOOKS.get(parts[0], WALL_LOOKS.concrete_grey)
+	var win: Array = WINDOW_LOOKS.get(parts[1] if parts.size() > 1 else "punched", WINDOW_LOOKS.punched)
+	var m := ShaderMaterial.new()
+	m.shader = _wall_shader
+	m.set_shader_parameter("wall_color", wall[0])
+	m.set_shader_parameter("brick", 1.0 if wall[1] else 0.0)
+	m.set_shader_parameter("mode", win[0])
+	m.set_shader_parameter("win_w", win[1])
+	m.set_shader_parameter("win_h", win[2])
+	m.set_shader_parameter("win_gap", win[3])
+	m.set_shader_parameter("sill", win[4])
+	_wall_cache[mat_name] = m
+	return m
+
+
+## 창문·벽돌을 벽의 월드 좌표(벽을 따라 u, 높이 v)로 그린다(담장 셰이더와 같은 방식, UV 없음).
+## 멀어서 무늬가 몇 픽셀 안 되면 평균색으로 서서히 바뀐다(모아레·깜빡임 방지).
+const WALL_SHADER := """
+shader_type spatial;
+uniform vec3 wall_color : source_color = vec3(0.7);
+uniform vec3 trim_color : source_color = vec3(0.95, 0.95, 0.93);
+uniform vec3 glass_color : source_color = vec3(0.22, 0.32, 0.38);
+uniform vec3 joint_color : source_color = vec3(0.82, 0.8, 0.76);
+uniform float brick = 0.0;
+uniform int mode = 0;          // 0 punched, 1 band, 2 curtain, 3 apt_grid
+uniform float win_w = 1.2;
+uniform float win_h = 1.3;
+uniform float win_gap = 2.8;
+uniform float sill = 0.9;
+uniform float floor_h = 3.0;
+varying vec3 wpos;
+varying vec3 wnrm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+// 0~1 칸 좌표 x에서 가운데 폭 w(칸 비율)인 상자 안이면 1 (가장자리는 fwidth로 부드럽게)
+float box1(float x, float w) {
+	float d = abs(fract(x) - 0.5) - 0.5 * w;
+	float fw = max(fwidth(x), 1e-4);
+	return 1.0 - smoothstep(-fw, fw, d);
+}
+void fragment() {
+	vec2 t = normalize(vec2(-wnrm.z, wnrm.x) + vec2(1e-5));
+	float u = dot(wpos.xz, t);
+	float v = wpos.y;
+	vec3 col = wall_color;
+	// 벽돌 줄눈 (0.25m 줄, 0.5m 벽돌, 줄마다 반 칸 어긋남)
+	if (brick > 0.5) {
+		float row = v / 0.25;
+		float off = mod(floor(row), 2.0) * 0.5;
+		float j = max(1.0 - box1(row, 0.88), 1.0 - box1(u / 0.5 + off, 0.94));
+		float far_b = smoothstep(0.15, 0.4, max(fwidth(row), fwidth(u / 0.5)));
+		col = mix(col, mix(col, joint_color, 0.35), j * (1.0 - far_b));
+	}
+	// 창: 층(floor_h)마다 한 줄, 가로 win_gap마다 하나
+	float fu = u / win_gap;
+	float fv = v / floor_h;
+	float wy_center = sill + 0.5 * win_h;
+	// 연속 값(층마다 끊기지 않게): fract가 층 주기를 처리. 끊기면 층 경계에서 fwidth가 튀어 가는 줄이 생김
+	float yv = fv - wy_center / floor_h + 0.5;   // 창 높이 가운데 = 0.5
+	float win = 0.0;
+	float trim = 0.0;
+	if (mode == 0 || mode == 3) {
+		win = box1(fu, win_w / win_gap) * box1(yv, win_h / floor_h);
+		trim = box1(fu, (win_w + 0.24) / win_gap) * box1(yv, (win_h + 0.24) / floor_h) * (1.0 - win);
+		if (mode == 3) {  // 아파트: 창 아래 난간 띠
+			trim = max(trim, box1(yv + 0.5 * (win_h + 0.3) / floor_h, 0.08) * (1.0 - win));
+		}
+	} else if (mode == 1) {
+		win = box1(yv, win_h / floor_h) * (1.0 - box1(fu + 0.5, 0.08 / win_gap));
+		trim = box1(yv, (win_h + 0.2) / floor_h) * (1.0 - win);
+	} else {
+		float slab = box1(fv + 0.5, 0.35 / floor_h);
+		float mull = box1(fu + 0.5, 0.08 / win_gap);
+		win = (1.0 - slab) * (1.0 - mull);
+		trim = slab * 0.4;
+	}
+	// 멀면 무늬 대신 평균색
+	float far_w = smoothstep(0.08, 0.3, max(fwidth(fu), fwidth(fv)));
+	float area = (mode == 2) ? 0.8 : (mode == 1 ? win_h / floor_h : (win_w * win_h) / (win_gap * floor_h));
+	win = mix(win, area, far_w);
+	trim = mix(trim, 0.1, far_w);
+	col = mix(col, trim_color, trim * (mode == 2 ? 0.3 : 0.8));
+	col = mix(col, glass_color, win);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.85, 0.25, win);
+	METALLIC = mix(0.0, 0.3, win);
+}
+"""
+
+
 func _fence_material() -> ShaderMaterial:
 	var sh := Shader.new()
 	sh.code = FENCE_SHADER
@@ -382,10 +523,11 @@ func _paving_material() -> StandardMaterial3D:
 	# 보도블록: 64px 타일 하나 = 0.5m, 줄눈 + 약간의 색 변화
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
-	var base := Color(0.86, 0.74, 0.66)
+	# 회색 보도블록 (사용자 거리뷰 사진)
+	var base := Color(0.74, 0.74, 0.72)
 	# 줄눈·타일 색 대비를 낮춰 가까운 보도에서 움직일 때 생기는 모아레(깜빡임)를 줄인다
-	var alt := Color(0.83, 0.71, 0.63)
-	var grout := Color(0.74, 0.65, 0.58)
+	var alt := Color(0.7, 0.7, 0.68)
+	var grout := Color(0.62, 0.62, 0.6)
 	for y in size:
 		for x in size:
 			var c := base if (x < size / 2) == (y < size / 2) else alt
@@ -400,12 +542,12 @@ func _paving_material() -> StandardMaterial3D:
 	return m
 
 
-func _asphalt_material() -> StandardMaterial3D:
+func _asphalt_material(dark := Color(0.22, 0.23, 0.25), light := Color(0.34, 0.35, 0.37)) -> StandardMaterial3D:
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.08
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.22, 0.23, 0.25))
-	ramp.set_color(1, Color(0.34, 0.35, 0.37))
+	ramp.set_color(0, dark)
+	ramp.set_color(1, light)
 	var tex := NoiseTexture2D.new()
 	tex.noise = noise
 	tex.seamless = true

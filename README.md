@@ -69,17 +69,24 @@ cd stroller_game
 uv venv tools/gis/.venv --python 3.12 && uv pip install -p tools/gis/.venv -r tools/gis/requirements.txt
 tools/gis/.venv/bin/python tools/gis/fetch_osm.py      # OSM 받기 (캐시 있으면 재사용, --refresh로 새로)
 tools/gis/.venv/bin/python tools/gis/preview.py        # data/osm/preview.png 확인
+tools/gis/.venv/bin/python tools/gis/extract_buildings.py data/buildings_kr/raw/AL_D010_11_20261209.zip   # 실제 건물 (아래 참고)
 tools/gis/.venv/bin/python tools/gis/build_course.py   # data/course.json
-tools/gis/.venv/bin/python tools/gis/mesh_input.py     # data/osm/mesh_input.json, data/props.json
+tools/gis/.venv/bin/python tools/gis/mesh_input.py     # data/osm/mesh_input.json(건물 모습 포함), data/props.json, data/map_credit.json
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_assets.py -- assets/models Kindergarten   # 어린이집 모델을 바꿨을 때만
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map
 godot --headless --path . --import
 ```
 
-경로 설정은 `tools/gis/config.json` (출발 교차로, 도착 좌표, 사용자 확인 신호등). 집 주소는 넣지 않는다.
+경로 설정은 `tools/gis/config.json` (출발 교차로, 도착 좌표, 사용자 확인 신호등, 철거된 단지). 집 주소는 넣지 않는다.
+
+**실제 건물 데이터:** 공공데이터포털(data.go.kr)에서 "전국GIS건물통합정보"의 서울 파일(`AL_D010_11_YYYYMMDD.zip`)을 받아 `data/buildings_kr/raw/`에 둔다(git·웹 빌드 제외). `extract_buildings.py`가 경로 주변 100m만 잘라 `data/buildings_kr/buildings.geojson`으로 쓴다(주소 필드 제거). 이 파일이 없으면 `mesh_input.py`는 예전처럼 OSM 건물 + 채움 건물로 만든다.
+
+**건물 모습:** `data/building_styles.json`(사용자 거리뷰 사진으로 맞춘 건물. 사진은 `data/buildings_kr/raw/`에만 두고 커밋하지 않음)이 먼저고, 나머지는 `tools/gis/building_style.py` 규칙(용도·층수·구조·연도)으로 고른다. 확인 지도: `tools/gis/.venv/bin/python tools/gis/style_map.py <저장소 밖 경로>.png`
 
 ## 크레딧
 
 Map data © OpenStreetMap contributors — https://www.openstreetmap.org/copyright (ODbL 1.0).
+건물: 국토교통부 GIS건물통합정보 (공공데이터포털, 공공누리 제1유형 출처표시).
 자세한 내용과 게임에서 보완한 값 목록: [docs/map-license.md](docs/map-license.md)
 
 ## Blender 에셋 다시 만들기

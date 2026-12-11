@@ -17,6 +17,7 @@ var course
 var player: Node3D
 var crosswalks: Array = []
 var _route := PackedVector2Array()
+var _extra_credit := UI.extra_credit()
 var _min := Vector2.ZERO
 var _max := Vector2.ONE
 
@@ -126,6 +127,8 @@ func _draw() -> void:
 		# ©도 웹 글꼴에 없어서 직접 그린다
 		UI.draw_copyright(self, Vector2(ax + 16.0, base.y - 4.0), 5.0, grey)
 		draw_string(FONT, Vector2(ax + 25.0, base.y), "OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
+		if _extra_credit != "":
+			draw_string(FONT, Vector2(base.x, base.y - 14.0), _extra_credit, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
 
 
 func _part(t: Transform2D, a: float, b: float) -> PackedVector2Array:
