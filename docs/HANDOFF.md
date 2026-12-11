@@ -23,7 +23,7 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 | **실제 건물 (2026-12-11, `feature/background-realism`)** | 국토부 GIS건물통합정보 240채 + OSM 보조 11채, 채움 건물 0. 철거된 개포시영아파트 제외(사용자 결정). 설계 `docs/superpowers/specs/2026-12-11-vworld-buildings-design.md`, QA `docs/background-replacement-qa.md`. **웹 플레이 FPS 사람 확인 필요** |
 | 학교 앞 담장 깜빡임 | 해결 — 담장을 인도 바깥으로 옮기고 한 장짜리 철망(다이아몬드 격자 셰이더) + 0.5m 턱 |
 | 웹 바닥 깜빡임 | 해결 — 평평한 지면을 그림자 안 드리우는 "Flat" 메시로 분리(`world.gd` `_split_flat_surfaces`). 학교 정면 시점에 약간 남음 |
-| 소리 | 전부 꺼둠(`audio.gd` `SOUND_ENABLED := false`), 새 음악 넣을 때 켜기 |
+| 소리 | 켬. 배경음악은 nyearha 음원 8곡 무작위(`assets/sounds/bgm/`, `tools/import_bgm.sh`, 목록·저작권은 README "배경음악"). 엔진음 -16dB·30m. 설계 `docs/superpowers/specs/2026-12-11-bgm-tracks-design.md` |
 | 웹 FPS (M2 Pro Chrome) | 평균 56.9, 최소 29, 은행나무 길 ~50. 나무 MultiMesh·부품 메시 합침·시작 전 렌더러 워밍업 |
 | 은행잎 카메라 가림 | 카메라 1.5~4.5m 안 잎은 디더로 사라지게 |
 | Jua 글꼴에 없는 글자(©, ↑, ·) | 직접 그림(`ui.gd` `draw_copyright`, 미니맵 북쪽 화살표) |
