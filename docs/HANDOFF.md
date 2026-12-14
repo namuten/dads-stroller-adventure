@@ -65,7 +65,7 @@ tools/gis/            Python(uv venv .venv, 3.12): OSM → 로컬 좌표 데이�
   fetch_osm.py        OSMnx로 Overpass 1회 조회(캐시 data/osm/raw, git 제외) → data/osm/*.geojson
   build_course.py     → data/course.json (중심선·단면·구간·교차차량 경로·미니맵 정보)
   building_style.py   건물 모습 사전·규칙(연식·구조·용도) — data/building_styles.json(사진으로 맞춘 표)이 먼저
-  style_map.py        건물 모습 확인 지도(위에서 본 그림, 커밋하지 않음)
+  style_map.py        건물 모습 확인 지도(위에서 본 그림. 그림은 저장소 밖에 저장, 커밋하지 않음)
   extract_buildings.py 국토부 SHP(data/buildings_kr/raw/, git 제외) → data/buildings_kr/buildings.geojson (주소 필드 제거)
   mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판), data/map_credit.json(추가 출처)
   course.py, geo.py   순수 기하 함수 / 투영(출발점 중심 tmerc, x=동, z=−북)
