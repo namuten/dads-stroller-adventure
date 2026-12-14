@@ -358,8 +358,8 @@ render_mode cull_disabled, depth_draw_opaque;
 uniform vec3 color : source_color = vec3(0.2, 0.45, 0.3);
 uniform float cell = 0.3;       // 마름모 한 칸(m)
 uniform float wire = 0.03;      // 철사 굵기(m)
-uniform float wire_alpha = 0.45; // 철사 진하기 (대비를 낮춰 움직일 때 덜 튀게)
-uniform float fill_alpha = 0.12; // 칸 사이 옅은 막
+uniform float wire_alpha = 0.3;  // 철사 진하기. 칸 사이 막과 차이가 크면 빨리 지나갈 때 격자가 튀어 깜빡인다
+uniform float fill_alpha = 0.18; // 칸 사이 옅은 막
 uniform float top = 1.8;        // 철망 윗면 높이(m)
 uniform float post_gap = 2.5;   // 기둥 간격(m)
 varying vec3 wpos;
@@ -520,17 +520,17 @@ func _fence_material() -> ShaderMaterial:
 
 
 func _paving_material() -> StandardMaterial3D:
-	# 보도블록: 64px 타일 하나 = 0.5m, 줄눈 + 약간의 색 변화
+	# 보도블록: 64px 타일 하나 = 0.5m, 옅은 줄눈만
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
 	# 회색 보도블록 (사용자 거리뷰 사진)
 	var base := Color(0.74, 0.74, 0.72)
-	# 줄눈·타일 색 대비를 낮춰 가까운 보도에서 움직일 때 생기는 모아레(깜빡임)를 줄인다
-	var alt := Color(0.7, 0.7, 0.68)
-	var grout := Color(0.62, 0.62, 0.6)
+	# 0.5m 반복 무늬는 빨리 걸으면(웹 30fps·8m/s면 한 프레임에 0.27m) 무늬가 튀어 보도가 깜빡인다(시간 앨리어싱).
+	# 바둑판 색 차이를 없애고 줄눈 대비도 낮춘다 (docs/superpowers/specs/2026-12-14-school-front-flicker-design.md)
+	var grout := Color(0.69, 0.69, 0.67)
 	for y in size:
 		for x in size:
-			var c := base if (x < size / 2) == (y < size / 2) else alt
+			var c := base
 			if x % (size / 2) < 2 or y % (size / 2) < 2:
 				c = grout
 			img.set_pixel(x, y, c)
