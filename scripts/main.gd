@@ -15,6 +15,7 @@ extends Node3D
 ##   --start-s=210             길 위 이 거리(m)에서 출발 (지도 구간 확인용)
 ##   --fps-log                 1초마다 FPS 출력 (웹 성능 확인용)
 ##   --hold=speed_down:18.4-23.4,speed_up:23.5-25   지정 구간 동안 액션을 누르고 있기
+##   --touch-ui                터치 모드로 시작 (화면 버튼·늘이기·터치 문구, 스크린샷·확인용)
 ## 디버그 타임라인/시계는 static이라 재시작(씬 다시 불러오기) 후에도 이어진다.
 
 const World = preload("res://scripts/world.gd")
@@ -25,6 +26,8 @@ const SplitView = preload("res://scripts/split_view.gd")
 const Course = preload("res://scripts/course.gd")
 const Crosswalk = preload("res://scripts/crosswalk.gd")
 const Props = preload("res://scripts/props.gd")
+const TouchControls = preload("res://scripts/touch_controls.gd")
+const TouchLogic = preload("res://scripts/touch_logic.gd")
 const COURSE_PATH := "res://data/course.json"
 
 const POINTS_PER_METER := 10
@@ -34,6 +37,8 @@ enum State { READY, PLAYING, PAUSED, FAILED, FINISHED }
 
 ## 재시작(씬 다시 불러오기) 때 시작 화면을 건너뛰기 위한 플래그
 static var _skip_start_screen := false
+## 터치 모드(휴대폰·태블릿 또는 터치가 한 번이라도 들어옴). 재시작 후에도 유지.
+static var touch_mode := false
 
 var state: State = State.READY
 var course
@@ -66,6 +71,8 @@ var _view_label: Label
 var _cw_label: Label
 var _in_ginkgo := false
 var _fps_log := false
+var touch: Control
+var _touch_applied := false
 @onready var ui: Control = $HUD/UI
 
 
@@ -90,6 +97,7 @@ func _ready() -> void:
 	player.hit.connect(_on_player_hit)
 	ui.primary_pressed.connect(_on_ui_pressed)
 	_setup_views()
+	_setup_touch()
 	_parse_debug_args()
 	player.place()
 	for cam in [camera, views.front_cam, views.road_cam]:
@@ -126,6 +134,12 @@ func _process(delta: float) -> void:
 		play_time += delta
 	_run_debug_timeline()
 	_update_hud()
+
+
+## 첫 터치가 들어오면 터치 모드로 (터치 노트북 등). 이 터치는 버튼으로 처리되지 않는다.
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and not _touch_applied:
+		_enter_touch_mode()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -168,6 +182,79 @@ func _setup_views() -> void:
 	top_label.get_parent().add_child(_view_label)
 
 
+## 터치 버튼 노드(처음엔 숨김). 이미 터치 모드이거나(재시작) 손가락이 주 입력인 브라우저거나 --touch-ui면 바로 터치 모드.
+func _setup_touch() -> void:
+	touch = TouchControls.new()
+	touch.name = "TouchControls"
+	touch.main_ratio = SplitView.MAIN_RATIO
+	touch.visible = false
+	top_label.get_parent().add_child(touch)
+	if touch_mode or "--touch-ui" in OS.get_cmdline_user_args() or _detect_coarse_pointer():
+		_enter_touch_mode()
+
+
+## 웹에서 브라우저의 주 입력이 손가락인지 (휴대폰·태블릿). 데스크톱 실행은 false.
+func _detect_coarse_pointer() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	return TouchLogic.js_bool(JavaScriptBridge.eval("window.matchMedia('(pointer: coarse)').matches", true))
+
+
+## 터치 모드 진입 (씬마다 한 번): 화면 늘이기, 버튼 보이기, 라벨 이동, 터치 문구·큰 글자.
+## PC(터치 모드 아님)에서는 절대 부르지 않는다 — PC 화면은 그대로.
+func _enter_touch_mode() -> void:
+	if _touch_applied:
+		return
+	_touch_applied = true
+	touch_mode = true
+	var win := get_tree().root
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.content_scale_size = Vector2i(1280, 720)
+	touch.visible = true
+	touch.set_playing(state == State.PLAYING)
+	ui.set_touch_mode(true)
+	views.minimap.text_scale = 1.6
+	_layout_touch_labels()
+	get_viewport().size_changed.connect(_on_touch_resized)
+	print("TOUCH: on")
+	_check_portrait()
+
+
+func _on_touch_resized() -> void:
+	_layout_touch_labels()
+	_check_portrait()
+
+
+## 세로로 들면 안내를 띄우고 진행 중이면 일시정지. 가로로 돌아오면 안내만 숨김(일시정지 패널은 남겨 "계속하기"로).
+func _check_portrait() -> void:
+	var win_size := get_tree().root.size
+	var portrait := win_size.y > win_size.x
+	ui.show_rotate_hint(portrait)
+	if portrait and state == State.PLAYING:
+		_pause("portrait")
+
+
+## 터치 모드에서 라벨을 버튼과 안 겹치게: 시점 이름은 메인 화면 위쪽 가운데,
+## 신호 안내는 일시정지·시점 버튼 아래, 점수는 그 버튼들 오른쪽부터.
+func _layout_touch_labels() -> void:
+	var view := get_viewport().get_visible_rect().size
+	var rects := TouchLogic.layout(view, SplitView.MAIN_RATIO)
+	var pause_r: Rect2 = rects["pause"]
+	var cam_r: Rect2 = rects["camera_cycle"]
+	_view_label.anchor_left = 0.0
+	_view_label.anchor_right = SplitView.MAIN_RATIO
+	_view_label.anchor_top = 0.0
+	_view_label.anchor_bottom = 0.0
+	_view_label.offset_left = 0
+	_view_label.offset_right = 0
+	_view_label.offset_top = 60
+	_view_label.offset_bottom = 96
+	_view_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cw_label.position = Vector2(pause_r.position.x, pause_r.end.y + 12)
+	top_label.offset_left = cam_r.end.x + 12
+
+
 func _setup_crosswalks() -> void:
 	var props := Props.load_props()
 	for i in course.sections().size():
@@ -198,7 +285,7 @@ func _crosswalk_hint() -> String:
 		if cw.index == i:
 			match cw.light:
 				Crosswalk.Light.RED:
-					return "빨간불! S로 멈추기"
+					return "빨간불! 아래 버튼으로 멈추기" if touch_mode else "빨간불! S로 멈추기"
 				Crosswalk.Light.GREEN:
 					return "초록불! 건너요"
 	return "차가 오는지 보고 건너요"
@@ -206,7 +293,7 @@ func _crosswalk_hint() -> String:
 
 func _show_view_name(view_name: String) -> void:
 	print("VIEW: %s t=%.2f" % [view_name, _clock])
-	_view_label.text = "시점: %s   (C: 바꾸기)" % view_name
+	_view_label.text = ("시점: %s" if touch_mode else "시점: %s   (C: 바꾸기)") % view_name
 	_view_label.modulate.a = 1.0
 	var tw := create_tween()
 	tw.tween_interval(1.2)
@@ -219,18 +306,22 @@ func _start_game() -> void:
 	player.active = true
 	audio.start_bgm()
 	_set_state(State.PLAYING, "start")
+	if _touch_applied:
+		_check_portrait()
 
 
-func _pause() -> void:
+func _pause(reason := "esc") -> void:
 	get_tree().paused = true
 	ui.show_pause()
-	_set_state(State.PAUSED, "esc")
+	_set_state(State.PAUSED, reason)
 
 
 func _resume() -> void:
 	get_tree().paused = false
 	ui.hide_panel()
 	_set_state(State.PLAYING, "resume")
+	if _touch_applied:
+		_check_portrait()
 
 
 func _restart() -> void:
@@ -291,6 +382,8 @@ func _on_player_reached_end() -> void:
 
 func _set_state(s: State, reason: String) -> void:
 	state = s
+	if touch:
+		touch.set_playing(s == State.PLAYING)
 	print("STATE: %s reason=%s t=%.2f" % [State.keys()[s], reason, _clock])
 
 

@@ -17,16 +17,20 @@ godot --editor --path stroller_game
 
 ## 조작
 
-| 키 | 동작 |
-|---|---|
-| A / ← | 왼쪽 레인 |
-| D / → | 오른쪽 레인 (차도에 들어가도 되지만 차와 부딪히면 실패) |
-| W / ↑ | 속도 증가 (누르고 있는 동안) |
-| S / ↓ | 속도 감소 — 누르고 있으면 멈춤 (빨간불이면 멈추고 초록불에 건너기) |
-| C | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
-| ESC | 일시정지 / 계속 |
-| R | 실패·도착 후 다시 하기 |
-| Enter / Space | 화면의 버튼 누르기 (시작하기 · 계속하기 · 다시 하기) |
+| 키 | 터치 (휴대폰·태블릿) | 동작 |
+|---|---|---|
+| A / ← | 왼쪽 아래 왼쪽 화살표 버튼 | 왼쪽 레인 |
+| D / → | 왼쪽 아래 오른쪽 화살표 버튼 | 오른쪽 레인 (차도에 들어가도 되지만 차와 부딪히면 실패) |
+| W / ↑ | 오른쪽 아래 위쪽 화살표 버튼 (누르고 있는 동안) | 속도 증가 (누르고 있는 동안) |
+| S / ↓ | 오른쪽 아래 아래쪽 화살표 버튼 (누르고 있는 동안) | 속도 감소 — 누르고 있으면 멈춤 (빨간불이면 멈추고 초록불에 건너기) |
+| C | 왼쪽 위 카메라 버튼 | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
+| ESC | 왼쪽 위 일시정지 버튼 | 일시정지 (계속은 패널의 "계속하기") |
+| R | 패널의 "다시 하기" | 실패·도착 후 다시 하기 |
+| Enter / Space | 패널 버튼 탭 | 화면의 버튼 누르기 (시작하기 · 계속하기 · 다시 하기) |
+
+터치 버튼은 **터치 모드**에서만 보인다: 휴대폰·태블릿 브라우저(주 입력이 손가락)는 처음부터, 그 밖에는 화면을 처음 터치한 순간부터.
+터치 모드에서는 화면을 1280×720 기준으로 늘이고(PC 화면은 그대로), 안내 문구를 터치용으로 바꾸고, 작은 글자를 키운다.
+휴대폰을 세로로 들면 "가로로 돌려 주세요" 안내가 뜨고 일시정지된다. 두 손가락 동시 입력(위쪽 화살표를 누른 채 왼쪽·오른쪽 탭) 가능.
 
 ## 규칙
 
@@ -48,6 +52,8 @@ godot --headless --path . -s tests/test_lane_logic.gd        # → ALL PASS
 godot --headless --path . -s tests/test_obstacle_plan.gd     # → ALL PASS (50개 시드 회피 가능성)
 godot --headless --path . -s tests/test_course.gd            # → ALL PASS (경로 모델·직선 대체)
 godot --headless --path . -s tests/test_minimap.gd           # → ALL PASS (미니맵 좌표 맞춤)
+godot --headless --path . -s tests/test_audio.gd             # → ALL PASS
+godot --headless --path . -s tests/test_touch_logic.gd       # → ALL PASS (터치 버튼 배치·판정·손가락 추적·문구)
 tools/gis/.venv/bin/python -m pytest tools/gis/tests -q      # → 지도 데이터 처리 테스트
 
 # 자동 입력 시나리오 (로그의 STATE 줄 확인). --autostart = 시작 화면 건너뛰기
@@ -56,9 +62,11 @@ godot --headless --path . -- --no-map --autostart --autopilot --speed=14 --quit-
 godot --headless --path . -- --no-map --autostart --auto-right-at=0.5,1.0,1.5 --quit-at=25   # 차선 위 → FAILED reason=car
 godot --headless --path . -- --autostart --speed=14 --quit-at=40              # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물에 걸림 → FAILED reason=safety (t≈27)
 godot --headless --path . -- --autostart --hold=speed_down:18.4-23.4,speed_up:23.5-25 --quit-at=28   # 멈췄다 초록불 → CROSS: 2 passed
+godot --headless --path . -- --touch-ui --autostart --autopilot --quit-at=120   # 터치 모드로 완주 → TOUCH: on, FINISHED
 
 # 스크린샷 (창 모드에서만)
 godot --path . -- --screenshot=/tmp/shot.png --shot-at=2 --quit-at=3
+godot --path . --rendering-method gl_compatibility --resolution 2532x1170 -- --touch-ui --autostart --screenshot=/tmp/phone.png --shot-at=3 --quit-at=4   # 휴대폰 가로 터치 화면
 ```
 
 참고: headless 종료 시 `ObjectDB instances were leaked` 경고가 나올 수 있다. 더미 오디오 드라이버에서 재생 중이던 소리 때문이며, 창 모드(실제 오디오)에서는 나오지 않는다.
@@ -153,7 +161,9 @@ scripts/falling_fruit.gd    낙하 은행 열매 (그림자 경고 → 낙하 �
 scripts/car_system.gd       차도 자동차 (충돌체 없음, 차선 고정)
 scripts/mesh_util.gd        임시 모델 헬퍼
 scripts/kindergarten.gd     코스 끝 어린이집 + 도착 색종이
-scripts/ui.gd               시작 / 일시정지 / 성공 / 실패 패널
+scripts/ui.gd               시작 / 일시정지 / 성공 / 실패 패널, 세로 화면 안내
+scripts/touch_controls.gd   화면 터치 버튼 (터치 모드에서만 보임, 입력 동작을 넣기만 함)
+scripts/touch_logic.gd      터치 버튼 배치·판정·손가락 추적 순수 함수
 scripts/audio.gd            효과음·배경음 재생
 scripts/fx.gd               파티클 (충돌 파편, 색종이)
 scripts/model_loader.gd     Blender GLB 로더 (없으면 null → 기본 도형으로 대체)
