@@ -18,6 +18,11 @@ var player: Node3D
 var crosswalks: Array = []
 var _route := PackedVector2Array()
 var _extra_credit := UI.extra_credit()
+## 출처·북쪽 글자 배율 (터치 모드에서 main이 키움)
+var text_scale := 1.0:
+	set(v):
+		text_scale = v
+		queue_redraw()
 var _min := Vector2.ZERO
 var _max := Vector2.ONE
 
@@ -118,17 +123,19 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([c + d * 9.0, c - d * 6.0 + n * 6.0, c - d * 3.0, c - d * 6.0 - n * 6.0]), PLAYER)
 	# 북쪽 표시: 웹 글꼴에 화살표 글자(↑)가 없어 □로 보이므로 화살표는 직접 그린다
 	var grey := Color(0.4, 0.4, 0.4)
+	var k := text_scale
+	var fs := int(round(11 * k))
 	var base := Vector2(8, size.y - 6)
-	draw_string(FONT, base, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
-	var ax := base.x + FONT.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 6.0
-	draw_line(Vector2(ax, base.y), Vector2(ax, base.y - 8.0), grey, 1.5)
-	draw_colored_polygon(PackedVector2Array([Vector2(ax, base.y - 10.0), Vector2(ax - 3.5, base.y - 5.5), Vector2(ax + 3.5, base.y - 5.5)]), grey)
+	draw_string(FONT, base, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, grey)
+	var ax := base.x + FONT.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 6.0 * k
+	draw_line(Vector2(ax, base.y), Vector2(ax, base.y - 8.0 * k), grey, 1.5 * k)
+	draw_colored_polygon(PackedVector2Array([Vector2(ax, base.y - 10.0 * k), Vector2(ax - 3.5 * k, base.y - 5.5 * k), Vector2(ax + 3.5 * k, base.y - 5.5 * k)]), grey)
 	if course.is_map:
 		# ©도 웹 글꼴에 없어서 직접 그린다
-		UI.draw_copyright(self, Vector2(ax + 16.0, base.y - 4.0), 5.0, grey)
-		draw_string(FONT, Vector2(ax + 25.0, base.y), "OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
+		UI.draw_copyright(self, Vector2(ax + 16.0 * k, base.y - 4.0 * k), 5.0 * k, grey)
+		draw_string(FONT, Vector2(ax + 25.0 * k, base.y), "OpenStreetMap contributors", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, grey)
 		if _extra_credit != "":
-			draw_string(FONT, Vector2(base.x, base.y - 14.0), _extra_credit, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, grey)
+			draw_string(FONT, Vector2(base.x, base.y - 14.0 * k), _extra_credit, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, grey)
 
 
 func _part(t: Transform2D, a: float, b: float) -> PackedVector2Array:

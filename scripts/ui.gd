@@ -25,6 +25,11 @@ const CREDIT_EXTRA_PATH := "res://data/map_credit.json"
 const FONT := preload("res://assets/fonts/Jua-Regular.ttf")
 var _button: Button
 var _hint: Label
+## 터치 모드(휴대폰·태블릿): 키 설명 대신 버튼 설명, 작은 글자를 키움 (main이 설정)
+var touch_mode := false
+var _last_show := Callable()
+## 세로 화면 안내 막 — 패널과 별개 (패널을 숨겨도 남도록 자체 CanvasLayer 위)
+var _rotate: ColorRect
 
 
 func _ready() -> void:
@@ -86,32 +91,86 @@ func _ready() -> void:
 	_credit_extra = _label(13, TEXT.lightened(0.45))
 	_credit_extra.text = extra_credit()
 	box.add_child(_credit_extra)
+	_build_rotate_hint()
 	hide_panel()
 
 
+func _build_rotate_hint() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	_rotate = ColorRect.new()
+	_rotate.color = Color(0.1, 0.08, 0.05, 0.85)
+	_rotate.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rotate.mouse_filter = Control.MOUSE_FILTER_STOP
+	_rotate.visible = false
+	layer.add_child(_rotate)
+	var label := _label(40, BG)
+	label.name = "Label"
+	label.text = "휴대폰을 가로로 돌려 주세요"
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rotate.add_child(label)
+
+
+## 세로로 들었을 때 전체 화면 안내 (터치 모드에서 main이 부름)
+func show_rotate_hint(v: bool) -> void:
+	_rotate.visible = v
+
+
 func show_start() -> void:
+	_last_show = show_start
+	var controls := "왼쪽 버튼 레인 이동 / 오른쪽 버튼 속도\n아래 버튼을 누르고 있으면 멈춰요" if touch_mode \
+		else "A/D 레인 이동 / W/S 속도\nC 시점 바꾸기 / ESC 일시정지"
 	_show("start", "아빠의 등원 작전",
-		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차와 부딪히면 안 돼요\n횡단보도는 초록불에 건너요\n\nA/D 레인 이동 / W/S 속도\nC 시점 바꾸기 / ESC 일시정지",
-		"시작하기", "Enter / Space")
+		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차와 부딪히면 안 돼요\n횡단보도는 초록불에 건너요\n\n" + controls,
+		"시작하기", "버튼을 눌러요" if touch_mode else "Enter / Space")
 
 
 func show_pause() -> void:
-	_show("resume", "일시정지", "잠깐 쉬어 갈까요?", "계속하기", "ESC")
+	_last_show = show_pause
+	_show("resume", "일시정지", "잠깐 쉬어 갈까요?", "계속하기", "" if touch_mode else "ESC")
 
 
 func show_success(score: int, safety: int, max_safety: int, seconds: float) -> void:
+	_last_show = show_success.bind(score, safety, max_safety, seconds)
 	_show("restart", "다솔어린이집 도착!",
 		"딸이 무사히 등원했어요\n\n점수 %d\n남은 안전 %d/%d\n걸린 시간 %.1f초" % [score, safety, max_safety, seconds],
-		"다시 하기", "Enter / R")
+		"다시 하기", "" if touch_mode else "Enter / R")
 
 
 func show_fail(reason: String, score: int) -> void:
-	_show("restart", "앗, 실패!", "%s\n\n점수 %d" % [reason, score], "다시 도전하기", "Enter / R")
+	_last_show = show_fail.bind(reason, score)
+	_show("restart", "앗, 실패!", "%s\n\n점수 %d" % [reason, score], "다시 도전하기", "" if touch_mode else "Enter / R")
+
+
+## 터치 모드: 문구를 터치용으로, 작은 글자를 휴대폰에서 읽히게 키운다(힌트 16→24, 출처 13→20, 본문 22→26).
+## 떠 있는 패널도 바로 갱신한다.
+func set_touch_mode(v: bool) -> void:
+	if touch_mode == v:
+		return
+	touch_mode = v
+	var credit_size := 20 if v else 13
+	_hint.add_theme_font_size_override("font_size", 24 if v else 16)
+	_body.add_theme_font_size_override("font_size", 26 if v else 22)
+	_credit_extra.add_theme_font_size_override("font_size", credit_size)
+	var idx := _credit.get_index()
+	var box := _credit.get_parent()
+	_credit.queue_free()
+	box.remove_child(_credit)
+	_credit = _credit_row(credit_size, TEXT.lightened(0.45))
+	box.add_child(_credit)
+	box.move_child(_credit, idx)
+	_credit.visible = map_credit and action in ["start", "restart"]
+	if visible and _last_show.is_valid():
+		_last_show.call()
 
 
 func hide_panel() -> void:
 	visible = false
 	action = ""
+	_last_show = Callable()
 
 
 func _show(p_action: String, title: String, body: String, button: String, hint: String) -> void:
