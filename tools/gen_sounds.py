@@ -147,15 +147,6 @@ def sfx_click():
     return tone(1300, 0.035, "square", 0.3, release=0.02, duty=0.3)
 
 
-def sfx_engine():
-    # 1초 루프: 55Hz 정수 주기 → 이음매 없음
-    dur = 1.0
-    base = tone(55, dur, "saw", 0.35, attack=0, release=0)
-    harm = tone(110, dur, "square", 0.12, attack=0, release=0, duty=0.3)
-    rumble = noise(dur, 0.25, smooth=0.92, decay=False, seed=7)
-    return mix(base, harm, rumble)
-
-
 if __name__ == "__main__":
     save("hit.wav", sfx_hit())
     save("plop.wav", sfx_plop())
@@ -163,4 +154,3 @@ if __name__ == "__main__":
     save("success.wav", sfx_success())
     save("fail.wav", sfx_fail())
     save("click.wav", sfx_click())
-    save("engine.wav", sfx_engine())

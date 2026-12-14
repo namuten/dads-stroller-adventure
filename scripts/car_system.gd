@@ -60,10 +60,6 @@ func _ready() -> void:
 		car["t"] = _rng.randf() * TAU
 		car["honked"] = false
 		cars.append(car)
-		var engine := Audio.make_3d(Audio.make_loop(Audio.ENGINE), Audio.ENGINE_VOLUME_DB, Audio.ENGINE_MAX_DISTANCE)
-		car["node"].add_child(engine)
-		car["engine"] = engine
-		engine.play(_rng.randf())
 		_add_hitbox(car["node"])
 	_start.call_deferred()
 
@@ -216,9 +212,6 @@ func _place(car: Dictionary, s: float) -> void:
 		car["honked"] = false
 		node.visible = true
 		_set_transform(car, _lane_offset(car))
-		if car.has("engine"):
-			# 빠른 차일수록 엔진음이 높다
-			(car["engine"] as AudioStreamPlayer3D).pitch_scale = 0.7 + car["speed"] / 30.0
 		return
 	node.visible = false
 	car["s"] = -1000.0
