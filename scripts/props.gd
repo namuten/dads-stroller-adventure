@@ -40,6 +40,8 @@ static func place(parent: Node3D, props: Array, kinds: Array) -> Array:
 				node = _label(p)
 			"road_mark":
 				node = _road_mark(p)
+			"street_sign":
+				node = _street_sign(p)
 			_:
 				node = ModelLoader.instance(MODEL.get(p.kind, ""))
 		if node == null:
@@ -150,6 +152,52 @@ static func _sign(p: Dictionary) -> Node3D:
 		back.rotation.y = PI
 		root.add_child(back)
 	return root
+
+
+## 도로명판 (한국 양방향용 모양): 파란 바탕·흰 테두리·흰 도로명·양 끝 흰 화살표, 회색 기둥.
+## 판마다 yaw(절대 방향, 판이 그 도로와 나란함)가 있고 양면에 글자. 첫 판이 맨 위.
+## 화살표는 메시로 그린다(Jua 글꼴에 ← → 글자가 없음). 모양·크기·높이는 게임 값(source "game").
+const STREET_BLUE := Color(0.12, 0.31, 0.63)
+const PLATE_H := 0.5
+const PLATE_GAP := 0.15
+
+
+static func _street_sign(p: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var plates: Array = p.get("plates", [])
+	var base: float = p.get("h", 2.5)
+	var n := plates.size()
+	var top := base + n * PLATE_H + (n - 1) * PLATE_GAP
+	M.add(root, M.cyl(0.05, 0.05, top + 0.15, 8), Vector3(0, (top + 0.15) / 2.0, 0), Color(0.55, 0.56, 0.58))
+	var white := Color(0.96, 0.96, 0.96)
+	for i in n:
+		var pl: Dictionary = plates[i]
+		var w: float = pl.get("w", 1.8)
+		var holder := Node3D.new()
+		holder.rotation.y = float(pl.get("yaw", 0.0)) - float(p.get("yaw", 0.0))
+		holder.position.y = top - PLATE_H / 2.0 - i * (PLATE_H + PLATE_GAP)
+		root.add_child(holder)
+		var plate := Node3D.new()
+		plate.position.z = 0.1  # 기둥 앞에 붙임
+		holder.add_child(plate)
+		M.add(plate, M.box(Vector3(w, PLATE_H, 0.05)), Vector3.ZERO, white)
+		M.add(plate, M.box(Vector3(w - 0.06, PLATE_H - 0.06, 0.07)), Vector3.ZERO, STREET_BLUE)
+		for sx in [-1.0, 1.0]:
+			var arrow := M.add(plate, _arrow_mesh(), Vector3(sx * (w / 2.0 - 0.2), 0, 0), white)
+			arrow.rotation.z = -sx * PI / 2.0  # 꼭짓점이 바깥(sx)쪽
+		for side in [1.0, -1.0]:
+			var l := _text(str(pl.text), 72, Vector3(0, 0, side * 0.04), white)
+			l.alpha_cut = Label3D.ALPHA_CUT_DISCARD
+			if side < 0.0:
+				l.rotation.y = PI
+			plate.add_child(l)
+	return root
+
+
+static func _arrow_mesh() -> PrismMesh:
+	var m := PrismMesh.new()
+	m.size = Vector3(0.26, 0.2, 0.08)
+	return m
 
 
 ## 교문: 기둥 2개 + 위 가로판에 교명
