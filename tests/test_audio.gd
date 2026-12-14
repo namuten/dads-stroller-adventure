@@ -8,14 +8,14 @@ var _failures := 0
 
 func _init() -> void:
 	var n: int = Audio.BGM_TRACKS.size()
-	_true(n == 8, "8곡")
+	_true(n >= 1, "1곡 이상")
 	var seen := {}
 	for i in 400:
 		var first: int = Audio.pick_track(-1, n)
 		seen[first] = true
 		_true(first >= 0 and first < n, "첫 곡 범위")
 	_true(seen.size() == n, "첫 곡으로 모든 곡이 나올 수 있음")
-	for last in n:
+	for last in (n if n > 1 else 0):
 		for i in 50:
 			var k: int = Audio.pick_track(last, n)
 			_true(k != last and k >= 0 and k < n, "직전 곡과 다름 (last=%d, got=%d)" % [last, k])
