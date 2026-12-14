@@ -9,16 +9,9 @@ const STREAMS := {
 	"fail": preload("res://assets/sounds/fail.wav"),
 	"click": preload("res://assets/sounds/click.wav"),
 }
-## 배경음악: 사용자 저장소 nyearha의 악보 렌더 음원 (tools/import_bgm.sh로 가져옴). 무작위 순서로 이어 재생.
+## 배경음악: Suno로 만든 곡 (원본 assets/sounds/bgm_src/ → tools/import_bgm.sh로 변환). 여러 곡이면 무작위 순서로 이어 재생, 한 곡이면 반복.
 const BGM_TRACKS := [
-	preload("res://assets/sounds/bgm/canon.mp3"),
-	preload("res://assets/sounds/bgm/godfather.mp3"),
-	preload("res://assets/sounds/bgm/cinema_paradiso.mp3"),
-	preload("res://assets/sounds/bgm/you_raise_me_up.mp3"),
-	preload("res://assets/sounds/bgm/blue.mp3"),
-	preload("res://assets/sounds/bgm/golden.mp3"),
-	preload("res://assets/sounds/bgm/riverlight.mp3"),
-	preload("res://assets/sounds/bgm/shampoo.mp3"),
+	preload("res://assets/sounds/bgm/autumn_morning_fun.mp3"),
 ]
 const ENGINE := preload("res://assets/sounds/engine.wav")
 

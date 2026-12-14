@@ -22,3 +22,6 @@ __pycache__/
 
 # 국토부 건물 원본 SHP (공공데이터포털에서 받은 것)
 data/buildings_kr/raw/
+
+# Suno 배경음악 원본 (tools/import_bgm.sh가 assets/sounds/bgm/으로 변환)
+assets/sounds/bgm_src/

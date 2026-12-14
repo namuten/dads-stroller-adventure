@@ -123,25 +123,16 @@ git add web && git commit -m "chore(web): update build" && git push
 
 ```bash
 python3 tools/gen_sounds.py   # 효과음 assets/sounds/*.wav 재생성 (표준 라이브러리만 사용)
-tools/import_bgm.sh           # 배경음악 assets/sounds/bgm/*.mp3 다시 가져오기 (ffmpeg, ~/git/nyearha 필요)
+tools/import_bgm.sh           # 배경음악 assets/sounds/bgm_src/ 원본 → assets/sounds/bgm/*.mp3 (ffmpeg)
 ```
 
 ### 배경음악
 
-게임 중 아래 8곡을 무작위 순서로 이어 튼다(직전 곡은 다시 안 나옴). 음원은 사용자 저장소 `nyearha`(https://namuten.github.io/nyearha/)의 악보 렌더 음원을 MP3 64kbps 모노, -18 LUFS로 맞춰 가져온 것이다.
+게임 중 Suno로 만든 곡 「Autumn Morning Fun」(2분 47초)을 반복해 튼다(사용자 요청 2026-12-14, 예전 nyearha 8곡은 뺌). 곡을 더 넣으면 무작위 순서로 이어 튼다(직전 곡은 다시 안 나옴).
 
-| 파일 | 곡 | 편성 |
-|---|---|---|
-| canon.mp3 | 파헬벨 「캐논」 | 관악 합주 |
-| godfather.mp3 | 마스카니 「카발레리아 루스티카나」 간주곡 | 플루트·클라리넷 3중주 |
-| cinema_paradiso.mp3 | 엔니오 모리코네 「Cinema Paradiso - Love Theme」 | 클라리넷 독주 |
-| you_raise_me_up.mp3 | 「You Raise Me Up」 후렴 | 플루트·클라리넷 2중주 |
-| blue.mp3 | 김현철·이소라 「그대 안의 블루」 | 플루트·클라리넷 2중주 |
-| golden.mp3 | HUNTR/X 「Golden」 | 플루트·클라리넷 2중주 |
-| riverlight.mp3 | 강빛초중 이음학교 교가 | 플루트 2·클라리넷·트롬본 4중주 |
-| shampoo.mp3 | 장범준 「흔들리는 꽃들 속에서 네 샴푸향이 느껴진거야」 | 클라리넷 독주 |
-
-**저작권:** 캐논·마스카니 간주곡 말고는 작곡 저작권이 살아 있다. 공개 웹 게시 위험을 알고 사용자가 nyearha 사이트와 같이 그대로 쓰기로 결정(2026-12-11).
+- 원본: `assets/sounds/bgm_src/`(git·게임 빌드 제외) → `tools/import_bgm.sh`가 MP3 64kbps 모노, -18 LUFS로 바꿔 `assets/sounds/bgm/`에 넣는다(파일 이름은 소문자·밑줄).
+- 곡을 넣거나 빼면 `scripts/audio.gd`의 `BGM_TRACKS`도 고친다.
+- 사용 조건은 곡을 만든 Suno 계정의 요금제 약관을 따른다(무료 요금제 곡은 비상업용).
 
 ## 구조
 
@@ -168,7 +159,7 @@ scripts/audio.gd            효과음·배경음 재생
 scripts/fx.gd               파티클 (충돌 파편, 색종이)
 scripts/model_loader.gd     Blender GLB 로더 (없으면 null → 기본 도형으로 대체)
 tools/gen_sounds.py         효과음 WAV 합성
-tools/import_bgm.sh         배경음악 MP3 가져오기 (nyearha 음원)
+tools/import_bgm.sh         배경음악 변환 (Suno 원본 bgm_src/ → bgm/)
 tools/blender/build_assets.py  Low Poly 에셋 생성 → GLB
 web/                        웹 빌드 결과물 (GitHub Pages 배포 대상)
 .github/workflows/pages.yml GitHub Pages 배포
