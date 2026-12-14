@@ -25,8 +25,9 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 | 소리 | 켬. 배경음악은 nyearha 음원 8곡 무작위(`assets/sounds/bgm/`, `tools/import_bgm.sh`, 목록·저작권은 README "배경음악"). 엔진음 -16dB·30m, 경적 -16dB(PR #3·#4). **소리 크기 균형은 사람이 들어 보고 확인 필요**. 설계 `docs/superpowers/specs/2026-12-11-bgm-tracks-design.md` |
 | 웹 FPS (M2 Pro Chrome) | PR #1 기준 평균 56.9, 최소 29, 은행나무 길 ~50. **PR #2 이후(실제 건물·셰이더·조명) 웹 플레이 FPS는 아직 안 잼**. 웹 pck 7.7MB(배경음악 5.6MB 포함). 나무 MultiMesh·부품 메시 합침·시작 전 렌더러 워밍업 |
 | 은행잎 카메라 가림 | 카메라 1.5~4.5m 안 잎은 디더로 사라지게. 1.0~3.0m는 담장 쪽 레인에서 잎이 플레이어를 76% 가려(지금 26%) 유지하기로 함(2026-12-14) |
+| **도로명 표지판 (2026-12-14)** | 교차로 3곳(s≈45·177·471)에 OSM 도로명 파란 도로명판(`props.json` `kind:"street_sign"`, `mesh_input.py` `street_name_signs`, `props.gd` `_street_sign`). 출발 교차로·이름 없는 골목 제외, 건물번호 없음(사용자 결정). s≈177 모퉁이는 기존 카메라 각도 탓에 잘 안 보임. 설계 `docs/superpowers/specs/2026-12-14-street-name-signs-design.md` |
 | Jua 글꼴에 없는 글자(©, ↑, ·) | 직접 그림(`ui.gd` `draw_copyright`, 미니맵 북쪽 화살표) |
-| 테스트 | Godot 5개(`tests/test_audio.gd` 추가)·pytest 97개 모두 통과 |
+| 테스트 | Godot 5개(`tests/test_audio.gd` 추가)·pytest 103개 모두 통과 |
 
 ## 2-1. 다음 작업: 배경을 더 현실감 있게
 
@@ -67,7 +68,7 @@ tools/gis/            Python(uv venv .venv, 3.12): OSM → 로컬 좌표 데이�
   building_style.py   건물 모습 사전·규칙(연식·구조·용도) — data/building_styles.json(사진으로 맞춘 표)이 먼저
   style_map.py        건물 모습 확인 지도(위에서 본 그림. 그림은 저장소 밖에 저장, 커밋하지 않음)
   extract_buildings.py 국토부 SHP(data/buildings_kr/raw/, git 제외) → data/buildings_kr/buildings.geojson (주소 필드 제거)
-  mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판), data/map_credit.json(추가 출처)
+  mesh_input.py       → data/osm/mesh_input.json(Blender 입력), data/props.json(소품·간판·도로명판), data/map_credit.json(추가 출처)
   course.py, geo.py   순수 기하 함수 / 투영(출발점 중심 tmerc, x=동, z=−북)
 tools/blender/
   build_map.py        mesh_input.json → assets/models/map/Map_00~06.glb (청크 100m)
@@ -78,7 +79,7 @@ scripts/ (Godot)
   car_system.gd       경로 차량(car_lanes) + 교차 차량(cross_paths), 초록불 정지
   crosswalk.gd        신호 타이머·신호등 불빛
   world.gd            지도 청크·소품 로드(지도 모드) / 예전 직선 월드
-  props.gd            소품·간판·교문·시계·골대
+  props.gd            소품·간판·도로명판·교문·시계·골대
   minimap.gd, split_view.gd, camera_follow.gd, obstacle_spawner.gd, main.gd …
 tests/                Godot 테스트 4개 + fixtures
 docs/                 설계(2026-12-10-real-map-background-design.md), 계획(plans/), 라이선스(map-license.md)
@@ -128,7 +129,8 @@ headless 종료 때 `ObjectDB instances leaked` 경고는 기존부터 있던 �
 
 0. **먼저 확인:** 배포본 웹 플레이 FPS(평균 30·최소 25 이상), 소리 크기 균형
 1. 배경 현실감 개선 (위 2-1) — 실제 건물·건물 모습·조명/도로 바닥은 끝남. 남은 후보: 도로 폭 실측, 지형, 실제 보호구역 경계
-2. 사용자 제안 남은 것: 도로명 표지판(교차로), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
+2. 사용자 제안 남은 것: ~~도로명 표지판(교차로)~~(2026-12-14), 높낮이(경사, 30m DEM), 실제 건물 보충(사용자 기억 기반)
+   - 표지판 후속: s≈177 표지판은 s 170~185 모퉁이에서 메인 카메라가 거의 내려다보는 각도가 되고 은행나무 잎과도 가까워 글자가 잘 안 읽힌다(master에서도 같은 카메라 각도). 판은 실제처럼 도로와 나란히 두기로 함(사용자 결정 2026-12-14). 고친다면 모퉁이 카메라 각도(`camera_follow.gd`) 쪽을 별도 작업으로.
 3. 실제 교문 위치·학교 층수·도로 폭을 사용자에게 받아 반영
 4. ~~남은 웹 깜빡임(학교 정면 시점)·은행잎 디더 범위~~ — 2026-12-14 처리(보도·철망 무늬 대비 낮춤, 디더 1.5~4.5m 유지). 웹 배포본에서 눈으로 확인만 남음
 

@@ -102,7 +102,7 @@ func _build_map() -> void:
 				elif m and m.resource_name.begins_with("Wall_"):
 					mi.set_surface_override_material(i, _wall_material(m.resource_name))
 			_split_flat_surfaces(mi)  # 재질 교체 뒤에 (교체된 재질을 그대로 옮김)
-	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal", "label", "road_mark"])
+	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal", "label", "road_mark", "street_sign"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
 
 

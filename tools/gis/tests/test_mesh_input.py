@@ -457,3 +457,94 @@ def test_forecourt_band_extends_past_course_end():
     c = _course([], length=100.0)
     band = forecourt_band(c, {"last_m": 25, "half_width": 5.0, "past_m": 10.0})
     assert abs(band.area - 35 * 10) < 5
+
+
+# ---------- 도로명 표지판 ----------
+
+def _road(osm_id, name, coords, highway="tertiary"):
+    return {"geometry": {"type": "LineString", "coordinates": coords},
+            "properties": {"osm_id": osm_id, "osm_type": "way", "name": name, "highway": highway}}
+
+
+def _street_sign_case():
+    course = _course([{"from": 0.0, "to": 300.0, "type": "street"}])
+    roads = [_road(1, "가길", [[0, 30], [0, -150]]),
+             _road(2, "나길", [[0, -150], [0, -300]]),
+             _road(3, "다길", [[-40, -250], [40, -250]]),
+             _road(4, None, [[-40, -100], [0, -100]], "residential"),   # 이름 없는 골목
+             _road(6, "라길", [[-40, -5], [0, -5]], "residential")]      # 출발 바로 옆 (s < 20)
+    from shapely.ops import unary_union
+    road_area = unary_union([LineString(r["geometry"]["coordinates"]).buffer(4.5, cap_style="flat") for r in roads])
+    return course, roads, road_area
+
+
+def test_street_signs_at_named_junctions_only():
+    from mesh_input import street_name_signs
+    course, roads, road_area = _street_sign_case()
+    signs = street_name_signs(course, roads, road_area)
+    assert [round(s["s"]) for s in signs] == [150, 250]
+    assert [[p["text"] for p in s["plates"]] for s in signs] == [["나길", "가길"], ["다길", "나길"]]
+    for s in signs:
+        assert s["kind"] == "street_sign" and s["source"] == "game" and s["estimated"] is True
+        assert s["name_source"] == "osm"
+
+
+def test_street_signs_skip_start_and_unnamed():
+    from mesh_input import street_name_signs
+    course, roads, road_area = _street_sign_case()
+    signs = street_name_signs(course, roads, road_area)
+    assert all(s["s"] >= 20.0 for s in signs)                     # 출발 교차로 제외 (사용자 결정)
+    assert not any(abs(s["s"] - 100) < 15 for s in signs)          # 이름 없는 골목 제외
+    assert "라길" not in {p["text"] for s in signs for p in s["plates"]}
+
+
+def test_street_signs_clear_of_lanes_and_roads():
+    from mesh_input import CourseGeom, street_name_signs
+    course, roads, road_area = _street_sign_case()
+    cg = CourseGeom(course)
+    avoid = [{"x": -8.3, "z": -146.0, "kind": "lamp"},             # 이 자리엔 다른 소품이 있음
+             {"x": -8.3, "z": -241.0, "kind": "ginkgo"}]
+    fence = [LineString([(-8.3, -150), (-8.3, -160)])]
+    signs = street_name_signs(course, roads, road_area, buildings=fence, avoid=avoid)
+    assert len(signs) == 2
+    for s in signs:
+        p = (s["x"], s["z"])
+        assert cg.clear_of_lanes(p, s["s"], margin=0.8)
+        assert not road_area.contains(Point(p))
+        assert math.dist(p, (-8.3, -146.0)) >= 1.5
+        assert math.dist(p, (-8.3, -241.0)) >= 1.5
+        assert fence[0].distance(Point(p)) >= 0.5
+
+
+def test_street_signs_have_no_house_numbers():
+    from mesh_input import street_name_signs
+    course, roads, road_area = _street_sign_case()
+    names = {r["properties"]["name"] for r in roads}
+    for s in street_name_signs(course, roads, road_area):
+        assert all(p["text"] in names for p in s["plates"])       # 판 글자 = OSM 도로명 그대로
+        assert set(s["plates"][0]) == {"text", "yaw", "w"}         # 번호 같은 다른 글자 필드 없음
+
+
+def test_street_signs_on_real_route():
+    from mesh_input import ROOT, street_name_signs
+    from shapely.ops import unary_union
+    course = json.loads((ROOT / "data" / "course.json").read_text())
+    roads = json.loads((ROOT / "data" / "osm" / "roads.geojson").read_text())["features"]
+    road_area = unary_union([LineString(r["geometry"]["coordinates"]).buffer(3.0) for r in roads])
+    signs = street_name_signs(course, roads, road_area)
+    assert len(signs) == 3
+    assert all(abs(s["s"] - e) < 8 for s, e in zip(signs, [45, 177, 471]))
+    assert [sorted(p["text"] for p in s["plates"]) for s in signs] == [
+        ["논현로10길", "논현로12길"], ["개포로22길", "논현로10길"], ["개포로22길", "개포로28길", "언주로7길"]]
+
+
+def test_street_sign_not_hidden_behind_ginkgo():
+    from mesh_input import STREET_SIGN_CROWN, STREET_SIGN_VIEW_BACK, CourseGeom, street_name_signs
+    course, roads, road_area = _street_sign_case()
+    cg = CourseGeom(course)
+    tree = (-8.6, -140.0)                     # 다가오는 시선(교차로 24m 앞 → 걷는 쪽 기둥 자리) 위의 은행나무
+    signs = street_name_signs(course, roads, road_area, avoid=[{"x": tree[0], "z": tree[1], "kind": "ginkgo"}])
+    s0 = signs[0]
+    sv = s0["s"] - STREET_SIGN_VIEW_BACK
+    viewer = cg.pos(sv, cg.cross(sv)["lanes"][1])
+    assert LineString([viewer, (s0["x"], s0["z"])]).distance(Point(tree)) >= STREET_SIGN_CROWN

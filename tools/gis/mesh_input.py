@@ -230,6 +230,135 @@ def poi_signs(pois: list[dict], buildings: list, course: dict) -> list[dict]:
     return out
 
 
+# ---------- 도로명 표지판 ----------
+
+STREET_SIGN_START_SKIP = 20.0  # 출발 교차로(집 근처)에는 세우지 않음 (사용자 결정 2026-12-14)
+STREET_SIGN_REACH = 15.0       # 경로에서 이 안의 도로 교점만 교차로로 봄. 이 안의 교점끼리는 한 교차로
+STREET_SIGN_ALONG = 8.0        # 경로와 이만큼 겹치면 "걷는 도로"
+STREET_SIGN_CLEAR = 1.5        # 가로등·신호등·은행나무·간판과 떨어질 최소 거리
+STREET_SIGN_VIEW_BACK = 24.0   # 이만큼 앞(다가오는 쪽)에서 판이 보여야 함
+STREET_SIGN_CROWN = 1.8        # 은행나무 잎 반지름(시선 가림 판정)
+STREET_SIGN_ROOM = 3.5         # 이만큼까지는 다른 소품과 멀수록 좋은 자리 (은행나무 잎이 판을 덜 가림)
+STREET_SIGN_WALK_OUT = 0.6     # 걷는 쪽 기둥을 소품 줄(인도 끝 +0.3m)보다 더 바깥으로
+STREET_SIGN_H = 2.5            # 맨 아래 판의 아래 끝 높이 (m, 추정)
+
+
+def _plate_w(text: str) -> float:
+    return round(0.26 * len(text) + 0.95, 2)
+
+
+def street_name_signs(course: dict, roads: list[dict], road_area, buildings=(), avoid=()) -> list[dict]:
+    """buildings: 기둥이 0.5m 안에 들어가면 안 되는 도형(건물·담장 선). avoid: 다른 소품(x, z, kind — "ginkgo"는 시선 가림 판정에도 씀).
+
+    경로를 따라 걷는 도로와 이름이 다른 도로가 만나는 교차로마다 도로명판 기둥 하나.
+
+    이름 없는 도로, 출발 교차로(s < STREET_SIGN_START_SKIP)는 뺀다. 판 글자는 OSM name 그대로(건물번호 없음).
+    판은 도로마다 1장, 그 도로와 나란히. 위 판 = 새로 만나는 길, 아래 판 = 지금 걷는 길.
+    """
+    cg = CourseGeom(course)
+    line = cg.line
+    buf = line.buffer(2.0)
+    named = [(f, shape(f["geometry"])) for f in roads if (f["properties"].get("name") or "").strip()]
+    walked = [(f, g) for f, g in named if g.intersection(buf).length >= STREET_SIGN_ALONG]
+    hits = []
+    for fa, ga in walked:
+        na = fa["properties"]["name"].strip()
+        for fb, gb in named:
+            if fb["properties"]["name"].strip() == na:
+                continue
+            inter = ga.intersection(gb)
+            for q in getattr(inter, "geoms", [inter]):
+                if q.is_empty:
+                    continue
+                q = q if q.geom_type == "Point" else q.representative_point()
+                if line.distance(q) <= STREET_SIGN_REACH:
+                    hits.append((line.project(q), q, [(fa, ga), (fb, gb)]))
+    hits.sort(key=lambda h: h[0])
+    groups: list[list] = []
+    for h in hits:
+        if groups and h[0] - groups[-1][0][0] <= STREET_SIGN_REACH:
+            groups[-1].append(h)
+        else:
+            groups.append([h])
+
+    out: list[dict] = []
+    for grp in groups:
+        s_j = sum(h[0] for h in grp) / len(grp)
+        if s_j < STREET_SIGN_START_SKIP:
+            continue
+        jx = sum(h[1].x for h in grp) / len(grp)
+        jz = sum(h[1].y for h in grp) / len(grp)
+        J = Point(jx, jz)
+        by_name: dict[str, tuple] = {}
+        refs: set[str] = set()
+        for h in grp:
+            for f, g in h[2]:
+                nm = f["properties"]["name"].strip()
+                refs.add(f"{f['properties']['osm_type']}/{f['properties']['osm_id']}")
+                if nm not in by_name or g.distance(J) < by_name[nm].distance(J):
+                    by_name[nm] = g
+        before = line.interpolate(max(0.0, s_j - 8.0))
+        cur = min(walked, key=lambda w: w[1].distance(before))[0]["properties"]["name"].strip()
+        order = sorted(n for n in by_name if n != cur) + ([cur] if cur in by_name else [])
+        approach = line.interpolate(max(0.0, s_j - 15.0))
+        plates = []
+        for nm in order:
+            g = by_name[nm]
+            d = g.project(J)
+            a, b = g.interpolate(max(0.0, d - 1.0)), g.interpolate(min(g.length, d + 1.0))
+            tx, tz = b.x - a.x, b.y - a.y
+            n = math.hypot(tx, tz) or 1.0
+            nx, nz = -tz / n, tx / n
+            if (approach.x - jx) * nx + (approach.y - jz) * nz < 0:  # 앞면이 다가오는 쪽을 보게
+                nx, nz = -nx, -nz
+            plates.append({"text": nm, "yaw": round(math.atan2(nx, nz), 4), "w": _plate_w(nm)})
+
+        steps = [4.0 + i for i in range(13)]  # 4~16m, 1m 간격
+        # 다가오면서 보이도록 교차로 앞(걷는 쪽 → 건너편 길가)을 먼저, 그다음 교차로 뒤.
+        # 교차로 VIEW_BACK m 앞 가운데 레인에서 본 시선이 은행나무 잎에 가리는 자리는 뺀다.
+        # 한 묶음 안에서는 다른 소품과 가장 먼 자리(최대 STREET_SIGN_ROOM까지)
+        tiers = [[(s_j - d, 0) for d in steps], [(s_j - d, 1) for d in steps],
+                 [(s_j + d, 0) for d in steps], [(s_j + d, 1) for d in steps]]
+        sv = max(0.0, s_j - STREET_SIGN_VIEW_BACK)
+        viewer = cg.pos(sv, cg.cross(sv)["lanes"][1])
+        trees = [Point(o["x"], o["z"]) for o in avoid if o.get("kind") == "ginkgo"]
+        spot = None
+        for need_view in (True, False):
+            for tier in tiers:
+                best = None
+                for s, side in tier:
+                    if not 0.0 <= s <= line.length:
+                        continue
+                    off = edge_offsets(cg.cross(s))[side]
+                    if side == 0:  # 걷는 쪽: 인도 바깥 끝 +0.9m (학교 담장 선 +0.3m과 겹치지 않게)
+                        off += math.copysign(STREET_SIGN_WALK_OUT, off)
+                    p = cg.pos(s, off)
+                    pt = Point(p)
+                    room = min((math.dist(p, (o["x"], o["z"])) for o in avoid), default=STREET_SIGN_ROOM)
+                    if need_view:
+                        sight = LineString([viewer, p])
+                        if any(sight.distance(tr) < STREET_SIGN_CROWN for tr in trees):
+                            continue
+                    if (room >= STREET_SIGN_CLEAR and cg.clear_of_lanes(p, s, margin=0.8)
+                            and road_area.distance(pt) >= 0.3 and all(bg.distance(pt) >= 0.5 for bg in buildings)):
+                        score = round(min(room, STREET_SIGN_ROOM), 1)
+                        if best is None or score > best[0]:
+                            best = (score, p)
+                if best is not None:
+                    spot = best[1]
+                    break
+            if spot is not None:
+                break
+            print(f"경고: s={s_j:.0f} 도로명판이 은행나무에 안 가리는 자리가 없어 가려도 세움")
+        if spot is None:
+            print(f"경고: s={s_j:.0f} 도로명판 자리를 못 찾음 ({', '.join(order)})")
+            continue
+        out.append({"kind": "street_sign", "x": round(spot[0], 3), "z": round(spot[1], 3), "yaw": 0.0,
+                    "s": round(s_j, 1), "h": STREET_SIGN_H, "plates": plates, "osm": sorted(refs),
+                    "name_source": "osm", "source": "game", "estimated": True})
+    return out
+
+
 # ---------- 학교 ----------
 
 ELEMENTARY_H = 14.0  # 4층
@@ -932,19 +1061,24 @@ def main() -> None:
     sig = signal_props(course)
     gk = ginkgo_props(course)
     signs = poi_signs(_load("pois"), [b["geom"] for b in osm_bld] + [Polygon(f["poly"]) for f in fill], course)
-    props = gk + sig + lamp_props(course, sig + gk) + signs + school_props + label_props(styled, course) + zone_marks(course, zones)
+    lamps = lamp_props(course, sig + gk)
+    street = street_name_signs(course, _load("roads"), road,
+                               [b["geom"] for b in osm_bld] + [Polygon(f["poly"]) for f in fill] + list(fence_lines),
+                               avoid=gk + sig + lamps + signs)
+    props = gk + sig + lamps + signs + school_props + label_props(styled, course) + zone_marks(course, zones) + street
     write_credit(ROOT / "data", credit)
     (ROOT / "data" / "props.json").write_text(json.dumps(props, ensure_ascii=False, separators=(",", ":")))
     n_b = sum(len(c["layers"].get("buildings", [])) for c in chunks)
     print(json.dumps({"chunks": len(chunks), "buildings": n_b, "osm_buildings": len(osm_bld), "filler": len(fill),
                       "clipped": sum(1 for b in osm_bld if b.get("clipped")),
-                      "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp", "sign", "gate", "clock", "goal")},
+                      "props": {k: sum(p["kind"] == k for p in props) for k in ("ginkgo", "signal", "lamp", "sign", "gate", "clock", "goal", "street_sign")},
                       "elementary": sum(b["kind"] == "elementary" for b in osm_bld),
                       "molit_buildings": sum(b["source"] == "molit" for b in osm_bld),
                       "osm_kept": sum(b["source"] == "osm" for b in osm_bld),
                       "estimated_height": sum(bool(b["estimated"]) for b in osm_bld), "align_median_m": align,
                       "stripes": len(white_st) + len(yellow_st), "yellow_stripes": len(yellow_st),
-                      "zone_area_m2": round(road_zone.area, 1), "road_marks": sum(p["kind"] == "road_mark" for p in props)},
+                      "zone_area_m2": round(road_zone.area, 1), "road_marks": sum(p["kind"] == "road_mark" for p in props),
+                      "street_signs": [(p["s"], [q["text"] for q in p["plates"]]) for p in street]},
                      ensure_ascii=False))
 
 
