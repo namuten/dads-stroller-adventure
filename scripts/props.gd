@@ -3,6 +3,7 @@ extends RefCounted
 ## 좌표 x, z는 Godot 월드, yaw는 +Z(앞)이 바라보는 Y 회전.
 
 const ModelLoader = preload("res://scripts/model_loader.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 const M = preload("res://scripts/mesh_util.gd")
 const FONT := preload("res://assets/fonts/Jua-Regular.ttf")
 const MODEL := {"lamp": "StreetLamp", "tree": "StreetTree", "signal": "TrafficLight", "ginkgo": "GinkgoTree"}
@@ -76,8 +77,12 @@ static func place(parent: Node3D, props: Array, kinds: Array) -> Array:
 				node = ModelLoader.instance(MODEL.get(p.kind, ""))
 		if node == null:
 			continue
-		node.position = Vector3(p.x, 0.0, p.z)
+		node.position = Terrain.on_ground(Vector3(p.x, 0.0, p.z))
 		node.rotation.y = p.yaw
+		if p.kind == "road_mark" and Terrain.active:  # 노면 글자는 경사에 맞춰 눕힌다. 격자 꺾임에 묻히지 않게 조금 띄움
+			var sc := node.scale
+			node.basis = Terrain.align(Basis(Vector3.UP, p.yaw), node.position, 1.5).scaled_local(sc)
+			node.position.y += 0.03
 		parent.add_child(node)
 		for x in _pole_offsets(p):
 			add_pole(parent, node.transform * Vector3(x, 0, 0), POLE_RADIUS[p.kind])
@@ -106,7 +111,7 @@ static func _road_mark(p: Dictionary) -> Node3D:
 	if p.mark == "30":
 		root.add_child(_disc(1.6, 0.035, white))
 		root.add_child(_disc(1.35, 0.04, Color(0.85, 0.15, 0.15)))
-		root.add_child(_flat_text("30", 0.045, 0.01, white))
+		root.add_child(_flat_text("30", 0.06, 0.01, white))
 	else:
 		# 다가오는 쪽(-z)에서 먼저 "어린이", 그 너머 "보호구역"
 		var a := _flat_text("어린이", 0.045, 0.008, white)

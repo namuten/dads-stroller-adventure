@@ -8,6 +8,7 @@ signal honk
 const M = preload("res://scripts/mesh_util.gd")
 const Audio = preload("res://scripts/audio.gd")
 const Course = preload("res://scripts/course.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 
 const CAR_COUNT := 10
 const MIN_SPEED := 9.0
@@ -186,7 +187,8 @@ func _path_transform(pts: PackedVector3Array, cum: PackedFloat32Array, d: float)
 	var f := (pts[i + 1] - pts[i]).normalized()
 	var right := Vector3(-f.z, 0.0, f.x)
 	var pos := pts[i].lerp(pts[i + 1], t) + right * CROSS_KEEP_RIGHT
-	return Transform3D(Basis(right, Vector3.UP, -f), pos)
+	pos = Terrain.on_ground(pos)
+	return Transform3D(Terrain.align(Basis(right, Vector3.UP, -f), pos, 1.3), pos)
 
 
 func _respawn(car: Dictionary, ps: float) -> void:
@@ -242,7 +244,8 @@ func _set_transform(car: Dictionary, offset: float) -> void:
 	var b: Basis = course.basis_at(car["s"])
 	if car["dir"] < 0:
 		b = b.rotated(Vector3.UP, PI)
-	node.global_transform = Transform3D(b, course.position_at(car["s"], offset))
+	var pos: Vector3 = course.position_at(car["s"], offset)
+	node.global_transform = Transform3D(Terrain.align(b, pos, 1.3), pos)
 
 
 func _add_hitbox(node: Node3D, label := "route") -> void:
