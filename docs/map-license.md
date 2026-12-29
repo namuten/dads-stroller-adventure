@@ -14,7 +14,11 @@ OpenStreetMap 데이터는 **Open Database License (ODbL) 1.0**으로 제공된�
 > 건물: 국토교통부 GIS건물통합정보
 > 공공누리 제1유형(출처표시) — https://www.kogl.or.kr/info/licenseType1.do
 
-제1유형은 출처를 표시하면 상업적 이용, 변경, 2차적 저작물 작성, 재배포를 허용한다. 화면(시작 패널·미니맵)에 위 출처를 표시한다.
+땅 높이는 **AWS Terrain Tiles**(Mapzen terrarium, https://registry.opendata.aws/terrain-tiles/)를 쓴다. 이 지역 원자료는 NASA SRTM(약 30m 간격)이다.
+
+> 지형: NASA SRTM — SRTM data courtesy of the U.S. Geological Survey
+
+공공누리 제1유형은 출처를 표시하면 상업적 이용, 변경, 2차적 저작물 작성, 재배포를 허용한다. 화면(시작 패널·미니맵)에 위 출처를 표시한다.
 
 ## 이 저장소에서 OSM에서 나온 것
 
@@ -23,6 +27,7 @@ OpenStreetMap 데이터는 **Open Database License (ODbL) 1.0**으로 제공된�
 | `data/osm/*.geojson`, `data/osm/map_metadata.json`, `data/osm/mesh_input.json` | OSM 데이터를 좌표만 바꾼 것 → 파생 데이터베이스 |
 | `data/course.json`, `data/props.json` | 위 데이터로 계산한 코스·소품 위치 → 파생 데이터베이스일 수 있음 |
 | `data/buildings_kr/buildings.geojson`, `metadata.json` | 국토부 GIS건물통합정보에서 경로 주변 100m만 잘라 좌표를 바꾼 것(공공누리 제1유형, 출처 표시). 주소 필드(고유번호·법정동·지번·참조키)는 버리고 식별번호·지상층수·용도·건물명만 남김 |
+| `data/terrain.json` | SRTM 높이를 10m 격자로 다시 뽑고 다듬은 것(출발점 = 0). 타일 원본은 `data/osm/raw/terrain/`(git 제외) |
 | `data/map_credit.json` | 화면에 표시할 추가 출처 문구 |
 | `assets/models/map/Map_*.glb` | 위 데이터로 만든 3D 모델 → 파생 데이터베이스일 수 있음 |
 | 게임 화면 (실행 화면·스크린샷·웹 빌드) | Produced Work → 출처 표시 필요 |
@@ -39,6 +44,7 @@ OSM에 없는 값은 아래처럼 채웠다. 실제 정보처럼 보이지 않�
 | 항목 | 채운 방법 | 표시 |
 |---|---|---|
 | 도로 폭 | 도로 등급 기본값 (tertiary 9m, residential 6m, service 4m) | `map_metadata.json` `estimated` |
+| 땅 높이(경사) | SRTM은 약 30m 간격이고 건물·나무 높이가 섞여 있어 20m 가우시안으로 다듬음. 큰 흐름만 실제와 비슷하고 골목 하나하나의 경사는 다를 수 있음. 건물 바닥은 수평으로 두고 내리막 쪽은 기초 벽으로 채움(게임 값) | `terrain.json` `estimated: true` |
 | 인도 | 간선도로(tertiary 이상)에 폭 3.5m | `estimated` |
 | 건물 높이 | 국토부 건물: 지상층수×3m, 층수가 비어 있으면(2011 갱신 기록 등) 종류 기본값. OSM 건물: `height` → `building:levels`×3m → 종류 기본값 (아파트 45, 학교 15, 상가 9, 주택 7, 기타 6) | 건물 `estimated: true` |
 | 건물 종류 | 국토부 용도 코드 → 아파트(02001)·주택(01, 02)·상가(03, 04, 07, 14)·학교(10)·기타 | 건물 `source: "molit"` |

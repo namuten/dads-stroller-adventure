@@ -11,6 +11,7 @@ signal hit(safety: int, kind: String)
 
 const LaneLogic = preload("res://scripts/lane_logic.gd")
 const Course = preload("res://scripts/course.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 
 const LANE_SWITCH_RATE := 10.0  # 목표 레인 오프셋으로 다가가는 속도 계수
 const ACCELERATION := 6.0       # W/S 누르고 있을 때 m/s²
@@ -75,6 +76,7 @@ func place() -> void:
 	_ground = course.ground_y(s, lateral)
 	_apply_transform()
 	heading = global_rotation.y
+	_ground = global_position.y if roam else _ground  # 자유 이동은 절대 높이, 레인 방식은 땅 위 높이
 	best_s = s
 	if roam:
 		speed = 0.0
@@ -180,6 +182,7 @@ func _physics_process(delta: float) -> void:
 	_ground = lerpf(_ground, course.ground_y(s, lateral), minf(1.0, 12.0 * delta))
 	_apply_transform()
 
+	_tilt(delta)
 	# 좌우 이동 방향으로 살짝 기울이고, 걸음에 맞춰 통통 튀는 연출
 	var target_roll := 0.0 if not _crossing.is_empty() else clampf(-_lateral_v * 0.03, -MAX_ROLL, MAX_ROLL)
 	model.rotation.z = lerpf(model.rotation.z, target_roll, 10.0 * delta)
@@ -227,7 +230,8 @@ func _free_move(delta: float) -> void:
 	s = r.x
 	lateral = r.y
 	best_s = maxf(best_s, s)
-	_ground = lerpf(_ground, _ground_height(p), minf(1.0, 12.0 * delta))
+	_ground = lerpf(_ground, _ground_height(p), minf(1.0, 20.0 * delta))
+	_tilt(delta)
 	global_position = Vector3(p.x, _ground, p.z)
 
 	model.rotation.z = lerpf(model.rotation.z, _turn * clampf(speed / WALK_SPEED, 0.0, 1.0) * 0.12, minf(1.0, 10.0 * delta))
@@ -245,9 +249,15 @@ func _free_move(delta: float) -> void:
 
 ## 발밑 바닥 높이 (인도·잔디·차도). 바닥 충돌체가 없으면 길 단면 값
 func _ground_height(p: Vector3) -> float:
-	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 2.0, p.z), Vector3(p.x, -1.0, p.z), LAYER_GROUND)
+	var h := Terrain.height(p.x, p.z)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, h + 1.0, p.z), Vector3(p.x, h - 1.0, p.z), LAYER_GROUND)
 	var hit_info := get_world_3d().direct_space_state.intersect_ray(q)
-	return hit_info.position.y if not hit_info.is_empty() else course.ground_y(s, lateral)
+	return hit_info.position.y if not hit_info.is_empty() else h + (0.0 if Terrain.active else course.ground_y(s, lateral))
+
+
+## 오르막·내리막에 맞춰 유모차와 아빠를 앞뒤로 기울인다
+func _tilt(delta: float) -> void:
+	model.rotation.x = lerpf(model.rotation.x, Terrain.pitch(global_transform.basis, global_position), minf(1.0, 8.0 * delta))
 
 
 func _apply_transform() -> void:

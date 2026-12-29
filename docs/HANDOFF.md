@@ -36,7 +36,8 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 - **충돌:** `world.gd` `_add_colliders`가 지도 청크의 세로 면(아래 끝 4m 미만)으로 벽(layer 3), "Flat" 바닥으로 높이 재기용(layer 6)을 만든다. 나무·가로등·신호등·도로명판·교문 기둥은 `props.gd` `add_pole`(layer 7, 카메라는 안 가림). 가게 간판은 벽 위에 붙어 있어 없음.
 - **건물:** 옥상 물체·지붕 색·외벽 색 차이·상가 진열창/셔터. GLB 정점 색 alpha는 내보내기에서 255로 바뀌므로 구분값으로 쓰지 말 것(셔터는 r=0).
 - **하늘·땅·원경:** 하얗게 날아가던 빈터 색을 재질 교체로 해결, `scripts/backdrop.gd`가 지도 밖 언덕·아파트·주택가(`source: "game"`).
-- 3dmap.kr은 GLB 저장이 막혀 있어 쓰지 않았다. 설계 `docs/superpowers/specs/2026-12-29-background-upgrade-design.md`. 지형 경사는 안 함.
+- 3dmap.kr은 GLB 저장이 막혀 있어 쓰지 않았다. 설계 `docs/superpowers/specs/2026-12-29-background-upgrade-design.md`. 지형 경사는 아래 항목.
+- **지형 경사(2026-12-29):** `tools/gis/build_terrain.py`(AWS Terrain Tiles = SRTM, 20m 다듬기) → `data/terrain.json` 10m 격자. `build_map.py` `drape()`가 바닥 면을 격자선(대각선 포함)으로 잘라 들어 올려 모든 층이 같은 평면 위에 있다. 높이 식은 `build_terrain.py` `height_at` · `build_map.py` `ground_z` · `scripts/terrain.gd` `height` 세 곳이 **똑같아야** 한다. 건물은 수평 바닥 + 기초 벽. 벽·철망 셰이더는 UV.x(딛고 선 땅 높이)부터 높이를 잰다. `course.position_at`의 y가 땅 높이, `ground_y`는 인도 턱 높이.
 
 ## 2-1. 다음 작업: 배경을 더 현실감 있게
 

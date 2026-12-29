@@ -88,7 +88,7 @@ func _run() -> void:
 	for i in picks:
 		var pole: Vector3 = poles[i].global_position
 		var d: Vector3 = c.forward_at(c.project(pole).x)
-		_put(p, Vector3(pole.x, 0.15, pole.z) - d * 3.5, atan2(-d.x, -d.z))
+		_put(p, pole + Vector3(0, 0.15, 0) - d * 3.5, atan2(-d.x, -d.z))
 		p.safety = 99  # 은행나무 길 장애물에 부딪혀 끝나지 않게
 		await _steps(70)
 		if not p.active:

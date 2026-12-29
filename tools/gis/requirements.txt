@@ -5,3 +5,5 @@ pyproj
 matplotlib
 pytest
 scikit-learn
+scipy
+pillow

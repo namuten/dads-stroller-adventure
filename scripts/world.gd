@@ -38,6 +38,7 @@ const CONTRAST := 1.05
 
 const Course = preload("res://scripts/course.gd")
 const Props = preload("res://scripts/props.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 const Backdrop = preload("res://scripts/backdrop.gd")  # 지도 밖 원경 (source: "game")
 const MAP_DIR := "res://assets/models/map/"
 const MAP_VISIBILITY := 200.0
@@ -66,7 +67,15 @@ func _build_course_world() -> void:
 
 func _build_map() -> void:
 	# 지도 밖 먼 바닥 (안개 속으로 사라짐)
-	_plane(Vector2(2000, 2000), Vector3(0, -0.3, 0), _flat(Color(0.46, 0.46, 0.40)))
+	var far_mat := _flat(Color(0.46, 0.46, 0.40))
+	if Terrain.active:
+		var ground := MeshInstance3D.new()
+		ground.mesh = Terrain.ground_mesh(0.3)
+		ground.material_override = far_mat
+		ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ground)
+	else:
+		_plane(Vector2(2000, 2000), Vector3(0, -0.3, 0), far_mat)
 	var paving := _paving_material()
 	paving.uv1_triplanar = true
 	paving.uv1_world_triplanar = true
@@ -107,7 +116,7 @@ func _build_map() -> void:
 				elif m and (m.resource_name == "Shop_glass" or m.resource_name == "Pilotis_dark"):
 					mi.set_surface_override_material(i, _ground_material(m.resource_name))
 			_split_flat_surfaces(mi)  # 재질 교체 뒤에 (교체된 재질을 그대로 옮김)
-			_add_colliders(mi)  # 자유 이동용 (바닥 분리 뒤에)
+			_add_colliders(mi, true)  # 자유 이동용 (바닥 분리 뒤에)
 	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal", "label", "road_mark", "street_sign"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
 	# 지도 밖 원경: 지도 범위(코스 0~463, z -199~33)를 150m 넓힌 사각형 바깥에 놓는다
@@ -148,14 +157,15 @@ const COLLIDE_BELOW := 4.0  # 아래 끝이 이 높이보다 낮은 세로 면�
 
 
 ## 자유 이동용 충돌: 건물·담장의 세로 면은 벽(layer 3), "Flat" 바닥 판은 높이 재기용(layer 6)
-static func _add_colliders(mi: MeshInstance3D) -> void:
+static func _add_colliders(mi: MeshInstance3D, on_terrain := false) -> void:
 	var faces := mi.mesh.get_faces()
 	var walls := PackedVector3Array()
 	for i in range(0, faces.size(), 3):
 		var a := faces[i]
 		var b := faces[i + 1]
 		var c := faces[i + 2]
-		if minf(a.y, minf(b.y, c.y)) >= COLLIDE_BELOW:
+		var base := Terrain.height(a.x, a.z) if on_terrain else 0.0
+		if minf(a.y, minf(b.y, c.y)) - base >= COLLIDE_BELOW:
 			continue
 		var n := (b - a).cross(c - a)
 		if absf(n.y) < 0.3 * n.length():
@@ -442,6 +452,7 @@ varying vec3 wpos;
 varying vec3 wnrm;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos.y -= UV.x;  // 건물·담장이 딛고 선 땅 높이부터 잰다(build_map.py "Base" UV)
 	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 // x: 칸 단위 좌표, hw: 선 반폭(칸 단위). 반환: 이 픽셀이 선에 덮인 정도 0~1
@@ -529,6 +540,7 @@ varying vec3 wpos;
 varying vec3 wnrm;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos.y -= UV.x;  // 건물·담장이 딛고 선 땅 높이부터 잰다(build_map.py "Base" UV)
 	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 // 0~1 칸 좌표 x에서 가운데 폭 w(칸 비율)인 상자 안이면 1 (가장자리는 fwidth로 부드럽게)
@@ -603,6 +615,7 @@ varying vec3 wpos;
 varying vec3 wnrm;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos.y -= UV.x;  // 건물·담장이 딛고 선 땅 높이부터 잰다(build_map.py "Base" UV)
 	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 void fragment() {

@@ -35,6 +35,7 @@ godot --editor --path stroller_game
 ## 규칙
 
 - **자유 이동**(2026-12-29): 자동으로 전진하지 않는다. 등원길에서 85m 안을 마음대로 돌아다니다가 다솔어린이집 문 앞에 닿으면 성공. 건물·담장·나무·가로등·신호등·도로명판·교문 기둥은 통과하지 못한다(교문 가운데로는 드나들 수 있음). 점수는 등원길을 따라 가장 멀리 간 거리 기준.
+- **땅의 경사**: 실제 지형 자료(NASA SRTM)로 오르막·내리막이 있다(출발점 기준 최고 약 11m, 어린이집 약 8m). 걷는 속도는 경사와 상관없이 같다. `--no-map`은 평지.
 - 예전 자동 전진·레인 방식은 자동 테스트용으로만 남아 있다(`--rail`, `--autopilot`). 장애물은 학교 앞 은행나무 길에만 있다.
 - 차도에 들어가도 되지만 차와 부딪히면 실패. 골목은 인도가 없어 차가 가운데로 지나간다.
 - 신호 있는 횡단보도 3곳: 빨간불 8초 / 초록불 6초. 빨간불엔 차가 지나가고, 초록불엔 차가 정지선에서 멈춘다.
@@ -82,6 +83,7 @@ tools/gis/.venv/bin/python tools/gis/fetch_osm.py      # OSM 받기 (캐시 있�
 tools/gis/.venv/bin/python tools/gis/preview.py        # data/osm/preview.png 확인
 tools/gis/.venv/bin/python tools/gis/extract_buildings.py data/buildings_kr/raw/AL_D010_11_20261209.zip   # 실제 건물 (아래 참고)
 tools/gis/.venv/bin/python tools/gis/build_course.py   # data/course.json
+tools/gis/.venv/bin/python tools/gis/build_terrain.py  # data/terrain.json (땅 높이, 타일 캐시 있으면 재사용)
 tools/gis/.venv/bin/python tools/gis/mesh_input.py     # data/osm/mesh_input.json(건물 모습 포함), data/props.json, data/map_credit.json
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_assets.py -- assets/models Kindergarten   # 어린이집 모델을 바꿨을 때만
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_map.py -- data/osm/mesh_input.json assets/models/map
@@ -98,6 +100,7 @@ godot --headless --path . --import
 
 Map data © OpenStreetMap contributors — https://www.openstreetmap.org/copyright (ODbL 1.0).
 건물: 국토교통부 GIS건물통합정보 (공공데이터포털, 공공누리 제1유형 출처표시).
+지형: AWS Terrain Tiles — NASA SRTM (U.S. Geological Survey 제공).
 자세한 내용과 게임에서 보완한 값 목록: [docs/map-license.md](docs/map-license.md)
 
 ## Blender 에셋 다시 만들기
@@ -143,6 +146,7 @@ scenes/main.tscn            루트 씬 (World / Player / Camera / HUD)
 scripts/main.gd             게임 상태(진행·일시정지·실패·도착), HUD, 디버그 인자
 scripts/world.gd            코스 생성: 건물벽 | 인도 | 연석 | 차도, 차도 충돌 영역(RoadZone)
 scripts/player.gd           자유 이동(기본)·충돌·도착, 자동 테스트용 레인 이동(--rail)
+scripts/terrain.gd          땅 높이(data/terrain.json 격자)
 scripts/lane_logic.gd       레인/속도 계산 순수 함수
 scripts/placeholder_model.gd  아빠·유모차·딸 모델 (GLB 우선, 없으면 기본 도형) + 애니메이션 속도
 scripts/camera_follow.gd    추적 카메라 (C 키 시점 프리셋, 보조 카메라 공용)

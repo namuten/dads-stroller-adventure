@@ -19,6 +19,24 @@ import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
+TERRAIN = None  # main에서 data/terrain.json (없으면 평지)
+
+
+def ground_z(x, y):
+    """Blender (x, y)의 땅 높이. 식은 build_terrain.height_at / terrain.gd와 같다."""
+    if TERRAIN is None:
+        return 0.0
+    t = TERRAIN
+    u = min(max((x - t["x0"]) / t["cell"], 0.0), t["nx"] - 1.001)
+    v = min(max((-y - t["z0"]) / t["cell"], 0.0), t["nz"] - 1.001)
+    i, j = int(u), int(v)
+    fx, fz = u - i, v - j
+    h, n = t["h"], t["nx"]
+    a, b, c, d = h[j * n + i], h[j * n + i + 1], h[(j + 1) * n + i], h[(j + 1) * n + i + 1]
+    if fx + fz <= 1.0:
+        return a + fx * (b - a) + fz * (c - a)
+    return d + (1 - fx) * (c - d) + (1 - fz) * (b - d)
+
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 SRC = ARGS[0] if ARGS else "data/osm/mesh_input.json"
 OUT = ARGS[1] if len(ARGS) > 1 else "assets/models/map"
@@ -79,11 +97,46 @@ class ChunkMesh:
         self.bm = bmesh.new()
         self.mats: list[str] = []
         self.col = self.bm.loops.layers.color.new("Tint")  # 건물별 외벽 색 곱(rgb). 상가 1층은 r=0이면 셔터
+        self.uv = self.bm.loops.layers.uv.new("Base")  # u = 이 점이 딛고 선 땅 높이(m). 셰이더가 창문·철망 높이를 여기서부터 잰다
         self.tint = (1.0, 1.0, 1.0, 1.0)
 
     def _paint(self, f):
         for loop in f.loops:
             loop[self.col] = self.tint
+
+    def drape(self):
+        """지금까지 넣은 면(바닥·담장)을 지형 격자선으로 자른 뒤 땅 높이만큼 들어 올린다.
+        모든 층이 같은 삼각형 평면 위에 놓여 도로·인도·차선이 서로 파묻히지 않는다."""
+        if TERRAIN is None or not self.bm.verts:
+            return
+        c = TERRAIN["cell"]
+        xs = [v.co.x for v in self.bm.verts]
+        ys = [v.co.y for v in self.bm.verts]
+        ds = [v.co.x - v.co.y for v in self.bm.verts]  # x + z (z = -y)
+
+        def cut(lo, hi, co, no):
+            for k in range(math.floor(lo / c) + 1, math.ceil(hi / c)):
+                geom = self.bm.verts[:] + self.bm.edges[:] + self.bm.faces[:]
+                bmesh.ops.bisect_plane(self.bm, geom=geom, dist=1e-4, plane_co=co(k * c), plane_no=no)
+
+        cut(min(xs), max(xs), lambda q: (q, 0, 0), (1, 0, 0))
+        cut(min(ys), max(ys), lambda q: (0, q, 0), (0, 1, 0))
+        cut(min(ds), max(ds), lambda q: (q, 0, 0), (1, -1, 0))
+        for v in self.bm.verts:
+            v.co.z += ground_z(v.co.x, v.co.y)
+        for f in self.bm.faces:
+            for loop in f.loops:
+                loop[self.uv].uv = (ground_z(loop.vert.co.x, loop.vert.co.y), 0.0)
+
+    def lift(self, first_face, first_vert, base):
+        """first_* 뒤에 넣은 면(건물 하나)을 통째로 base만큼 올린다(지붕·층은 수평 유지)."""
+        self.bm.verts.ensure_lookup_table()
+        self.bm.faces.ensure_lookup_table()
+        for i in range(first_vert, len(self.bm.verts)):
+            self.bm.verts[i].co.z += base
+        for i in range(first_face, len(self.bm.faces)):
+            for loop in self.bm.faces[i].loops:
+                loop[self.uv].uv = (base, 0.0)
 
     def _mi(self, name):
         if name not in self.mats:
@@ -215,10 +268,18 @@ def build_chunk(chunk):
         for a, b in zip(pts[:-1], pts[1:]):
             if math.dist(a, b) >= 1e-3:
                 cm.face([(a[0], a[1], f0), (b[0], b[1], f0), (b[0], b[1], f1), (a[0], a[1], f1)], fm)
+    cm.drape()
     for b in chunk["layers"].get("buildings", []):
         r = to_blender(b["poly"])
         if len(r) < 3:
             continue
+        first_face, first_vert = len(cm.bm.faces), len(cm.bm.verts)
+        # 건물 바닥 높이: 길 쪽(front에 가장 가까운 모서리)과 평균의 가운데 — 1층이 길에서 묻히거나 뜨지 않게
+        gz = [ground_z(x, y) for x, y in r]
+        base = sum(gz) / len(gz)
+        if b.get("front"):
+            near = min(range(len(r)), key=lambda i: math.dist(r[i], (b["front"][0], -b["front"][1])))
+            base = (base + gz[near]) / 2
         h = float(b["height"])
         st = b.get("style") or {"wall": "concrete_grey", "window": "punched", "ground": "same", "awning": "none"}
         key = building_key(b["poly"])
@@ -253,6 +314,9 @@ def build_chunk(chunk):
             mat = {"stair": "Stair", "tank": "Tank", "mech": "Mech"}[it["kind"]]
             cm.walls(sq, h + 0.3, z1, mat)
             cm.flat(sq, z1, mat)
+        if min(gz) < base - 0.02:  # 내리막 쪽 빈틈은 기초 벽으로 막는다
+            cm.walls(r, min(gz) - base - 0.3, 0.0, "FenceBase")
+        cm.lift(first_face, first_vert, base)
     name = f"Map_{chunk['id']:02d}"
     obj = cm.to_object(name)
     tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
@@ -295,7 +359,11 @@ def render_views(objs, data, out_dir):
 
 
 def main():
+    global TERRAIN
     data = json.loads(open(SRC, encoding="utf-8").read())
+    tf = os.path.join(os.path.dirname(SRC), "..", "terrain.json")
+    if os.path.exists(tf):
+        TERRAIN = json.loads(open(tf, encoding="utf-8").read())
     reset()
     os.makedirs(OUT, exist_ok=True)
     objs, report = [], []

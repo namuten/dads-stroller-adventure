@@ -1066,7 +1066,8 @@ def main() -> None:
                                [b["geom"] for b in osm_bld] + [Polygon(f["poly"]) for f in fill] + list(fence_lines),
                                avoid=gk + sig + lamps + signs)
     props = gk + sig + lamps + signs + school_props + label_props(styled, course) + zone_marks(course, zones) + street
-    write_credit(ROOT / "data", credit)
+    terrain = "지형: NASA SRTM" if (ROOT / "data/terrain.json").exists() else None
+    write_credit(ROOT / "data", " / ".join(c for c in (credit, terrain) if c) or None)
     (ROOT / "data" / "props.json").write_text(json.dumps(props, ensure_ascii=False, separators=(",", ":")))
     n_b = sum(len(c["layers"].get("buildings", [])) for c in chunks)
     print(json.dumps({"chunks": len(chunks), "buildings": n_b, "osm_buildings": len(osm_bld), "filler": len(fill),

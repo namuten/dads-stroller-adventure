@@ -4,6 +4,7 @@ extends RefCounted
 ## 좌표: x = 동, z = −북, y = 위 (Godot).
 
 const LaneLogic = preload("res://scripts/lane_logic.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 const SIDEWALK_Y := 0.15
 const APPROACH := 20.0  # 14m/s에서 6m/s²로 멈추는 거리 16.3m보다 길게
 
@@ -23,6 +24,7 @@ var _sections: Array = []
 
 
 static func straight(p_length := 600.0):
+	Terrain.enable(false)
 	var c = new()
 	c.length = p_length
 	c._set_points([Vector2(0, 0), Vector2(0, -p_length)])
@@ -56,6 +58,7 @@ static func load_or_straight(path: String):
 	c.map_context = data.get("map", {})
 	c.source = data.get("source", "")
 	c.is_map = true
+	Terrain.enable(path.begins_with("res://data/"))  # 시험용 코스(fixtures)는 평지
 	return c
 
 
@@ -102,7 +105,7 @@ func position_at(s: float, offset := 0.0) -> Vector3:
 	var f := _fwd2(s)
 	var r := Vector2(-f.y, f.x)
 	p += r * offset
-	return Vector3(p.x, 0.0, p.y)
+	return Vector3(p.x, Terrain.height(p.x, p.y), p.y)
 
 
 ## 월드 좌표 p에서 가장 가까운 길 위의 점 → Vector2(s, 오른쪽으로 벗어난 거리). 자유 이동용.
@@ -177,6 +180,7 @@ func in_crosswalk_approach(s: float) -> int:
 	return -1
 
 
+## 땅(position_at의 y) 위로 인도 턱이 올라온 높이
 func ground_y(s: float, offset: float) -> float:
 	var e := cross_at(s)
 	var w = e.get("sidewalk")

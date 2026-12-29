@@ -16,6 +16,7 @@ extends RefCounted
 ##   add_child(Backdrop.create(Rect2(-150.0, -349.0, 763.0, 532.0)))
 ##   map_rect: Rect2(x 최소, z 최소, 너비, 깊이). x=동, z=−북 이므로 z 최소가 북쪽 끝이다.
 
+const Terrain = preload("res://scripts/terrain.gd")
 const SEED := 20261229
 const RING_N := 72            # 고리 방향 분할(5도 간격)
 const RING_M := 10            # 고리 바깥 방향 분할
@@ -38,6 +39,20 @@ const HILL_MID := Color(0.72, 0.40, 0.18)
 const HILL_TOP := Color(0.36, 0.46, 0.26)
 
 
+## 실제 땅 높이(terrain.gd)만큼 통째로 들어 올린다
+static func _on_terrain(mesh: ArrayMesh) -> ArrayMesh:
+	if not Terrain.active:
+		return mesh
+	var arr := mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	for i in v.size():
+		v[i] = Terrain.on_ground(v[i])
+	arr[Mesh.ARRAY_VERTEX] = v
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return out
+
+
 static func create(map_rect: Rect2) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
@@ -58,7 +73,7 @@ static func create(map_rect: Rect2) -> Node3D:
 
 	var mi := MeshInstance3D.new()
 	mi.name = "BackdropMesh"
-	mi.mesh = st.commit()
+	mi.mesh = _on_terrain(st.commit())
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED

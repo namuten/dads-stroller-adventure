@@ -11,6 +11,7 @@ const FallingFruit = preload("res://scripts/falling_fruit.gd")
 const ModelLoader = preload("res://scripts/model_loader.gd")
 const Course = preload("res://scripts/course.gd")
 const Props = preload("res://scripts/props.gd")
+const Terrain = preload("res://scripts/terrain.gd")
 
 const TREE_SPACING := 15.0
 const TREE_X_CURB := 1.2
@@ -68,7 +69,7 @@ func _build() -> void:
 		_tree_scale = MAP_TREE_SCALE
 		for p in Props.load_props():
 			if p.kind == "ginkgo":
-				_ginkgo_tree(Vector3(p.x, MAP_TREE_Y, p.z), absf(p.x * 7.0 + p.z))
+				_ginkgo_tree(Terrain.on_ground(Vector3(p.x, MAP_TREE_Y, p.z)), absf(p.x * 7.0 + p.z))
 	else:
 		_plant_trees()
 	_flush_batches()
