@@ -18,6 +18,7 @@ const TREE_X_WALL := -4.0
 const MIN_SECTION := 40.0   # 이보다 짧은 은행나무 구간엔 장애물 없음 (횡단보도 사이 짧은 조각)
 const MAP_TREE_SCALE := 1.8  # 실제 가로수 크기(약 8m)에 맞춤
 const MAP_TREE_Y := 0.12
+const TRUNK_RADIUS := 0.17  # 은행나무 줄기 굵기(배율 1일 때)
 
 @export var player_path: NodePath
 @export var plan_seed := 20261209
@@ -93,6 +94,7 @@ var _leaf_mesh: Mesh = M.box(Vector3(0.12, 0.01, 0.1))
 
 
 func _ginkgo_tree(pos: Vector3, seed_value: float) -> void:
+	Props.add_pole(self, pos, TRUNK_RADIUS * _tree_scale)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(seed_value * 13.0)
 	var yellows := [Color(1.0, 0.82, 0.2), Color(0.98, 0.75, 0.15), Color(1.0, 0.88, 0.35)]

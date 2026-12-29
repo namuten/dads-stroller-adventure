@@ -15,6 +15,7 @@ extends Node3D
 ##   --start-s=210             길 위 이 거리(m)에서 출발 (지도 구간 확인용)
 ##   --fps-log                 1초마다 FPS 출력 (웹 성능 확인용)
 ##   --hold=speed_down:18.4-23.4,speed_up:23.5-25   지정 구간 동안 액션을 누르고 있기
+##   --rail                    예전 방식(길을 따라 자동 전진·레인 이동). --autopilot·--auto-*-at이면 자동으로 켜짐
 ##   --touch-ui                터치 모드로 시작 (화면 버튼·늘이기·터치 문구, 스크린샷·확인용)
 ## 디버그 타임라인/시계는 static이라 재시작(씬 다시 불러오기) 후에도 이어진다.
 
@@ -81,6 +82,9 @@ func _ready() -> void:
 	for n in [world, player, camera, spawner, cars, kindergarten]:
 		n.process_mode = Node.PROCESS_MODE_PAUSABLE
 	course = Course.straight() if "--no-map" in OS.get_cmdline_user_args() else Course.load_or_straight(COURSE_PATH)
+	player.roam = not _wants_rail()
+	if not player.roam:
+		player.speed = player.LaneLogic.BASE_SPEED  # 자유 이동 기준으로 0이 된 속도를 되돌린다
 	print("COURSE: map=%s length=%.1f" % [course.is_map, course.length])
 	for n in [world, player, camera, spawner, cars, kindergarten]:
 		if "course" in n:
@@ -124,6 +128,14 @@ func _warmup() -> void:
 	for cam in [camera, views.front_cam, views.road_cam]:
 		if cam:
 			Warmup.run(self, cam)
+
+
+## 자동 테스트용 옛 이동 방식을 쓸지
+func _wants_rail() -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a in ["--rail", "--autopilot"] or a.begins_with("--auto-right-at") or a.begins_with("--auto-left-at"):
+			return true
+	return false
 
 
 func _process(delta: float) -> void:
@@ -278,6 +290,8 @@ func _setup_crosswalks() -> void:
 
 
 func _crosswalk_hint() -> String:
+	if player.roam and not player.on_route():
+		return ""
 	var i: int = course.in_crosswalk_approach(player.s)
 	if i < 0:
 		return ""
@@ -285,7 +299,7 @@ func _crosswalk_hint() -> String:
 		if cw.index == i:
 			match cw.light:
 				Crosswalk.Light.RED:
-					return "빨간불! 아래 버튼으로 멈추기" if touch_mode else "빨간불! S로 멈추기"
+					return "빨간불! 멈춰서 기다려요" if player.roam else "빨간불! S로 멈추기"
 				Crosswalk.Light.GREEN:
 					return "초록불! 건너요"
 	return "차가 오는지 보고 건너요"
@@ -367,7 +381,7 @@ func _fail(reason: String, message: String) -> void:
 
 
 func score() -> int:
-	return maxi(0, int(player.distance_travelled()) * POINTS_PER_METER - hits * HIT_PENALTY)
+	return maxi(0, int(player.best_s if player.roam else player.distance_travelled()) * POINTS_PER_METER - hits * HIT_PENALTY)
 
 
 func _on_player_reached_end() -> void:
@@ -388,7 +402,7 @@ func _set_state(s: State, reason: String) -> void:
 
 
 func _check_ginkgo_entry() -> void:
-	var inside: bool = state == State.PLAYING and course.section_at(player.s).type == "ginkgo"
+	var inside: bool = state == State.PLAYING and course.section_at(player.s).type == "ginkgo" and player.on_route()
 	# 횡단보도로 끊긴 조각마다가 아니라 처음 한 번만
 	if inside and not _in_ginkgo:
 		_flash_label("은행나무 길! 열매 조심", 1.5)
@@ -411,7 +425,7 @@ func _update_hud() -> void:
 		var hint := _crosswalk_hint() if state == State.PLAYING else ""
 		_cw_label.visible = hint != ""
 		_cw_label.text = hint
-	top_label.text = "점수 %d    남은 거리 %dm    안전 %d/%d    속도 %.1fm/s" % [score(), int(ceil(remaining)), player.safety, player.MAX_SAFETY, player.speed]
+	top_label.text = "점수 %d    남은 거리 %dm    안전 %d/%d    속도 %.1fm/s" % [score(), int(ceil(remaining)), player.safety, player.MAX_SAFETY, absf(player.speed)]
 
 
 ## 웹에선 명령줄 인자가 없으니 주소에 ?fps 를 붙이면 FPS를 콘솔에 찍는다

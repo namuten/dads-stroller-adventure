@@ -11,6 +11,9 @@ import math
 import os
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gis"))
+from building_style import building_key, facade_tint, roof_items, roof_tone, shop_shutter  # noqa: E402
+
 import bmesh
 import bpy
 from mathutils import Vector
@@ -26,7 +29,8 @@ COLORS = {
     "Asphalt": (0.20, 0.21, 0.23), "Paving": (0.70, 0.60, 0.52), "Curb": (0.62, 0.62, 0.60),
     "Stripe": (0.92, 0.92, 0.90), "StripeYellow": (0.95, 0.75, 0.1), "AsphaltRed": (0.52, 0.22, 0.2), "Marking": (0.93, 0.74, 0.10), "Grass": (0.42, 0.62, 0.33),
     "Ground": (0.74, 0.71, 0.66), "Dirt": (0.76, 0.64, 0.45),
-    "Roof": (0.50, 0.52, 0.55),
+    "Roof": (0.50, 0.52, 0.55), "RoofA": (0.55, 0.33, 0.25), "RoofB": (0.30, 0.32, 0.36),
+    "Stair": (0.84, 0.82, 0.78), "Tank": (0.36, 0.42, 0.48), "Mech": (0.62, 0.64, 0.66),
     "Fence": (0.22, 0.42, 0.30), "FenceBase": (0.72, 0.70, 0.66),
 }
 # 건물 모습 (mesh_input style): 외벽 재질 이름 Wall_<wall>__<window> — Godot이 이름으로 셰이더(창문·벽돌)를 씌운다
@@ -74,6 +78,12 @@ class ChunkMesh:
     def __init__(self):
         self.bm = bmesh.new()
         self.mats: list[str] = []
+        self.col = self.bm.loops.layers.color.new("Tint")  # 건물별 외벽 색 곱(rgb). 상가 1층은 r=0이면 셔터
+        self.tint = (1.0, 1.0, 1.0, 1.0)
+
+    def _paint(self, f):
+        for loop in f.loops:
+            loop[self.col] = self.tint
 
     def _mi(self, name):
         if name not in self.mats:
@@ -87,6 +97,7 @@ class ChunkMesh:
         except ValueError:
             return None
         f.material_index = self._mi(mat)
+        self._paint(f)
         return f
 
     def flat(self, ring, h, mat):
@@ -107,6 +118,7 @@ class ChunkMesh:
             except ValueError:
                 continue
             f.material_index = mi
+            self._paint(f)
 
     def walls(self, ring, z0, z1, mat, window=False, window_mat="WindowBand"):
         n = len(ring)
@@ -209,11 +221,16 @@ def build_chunk(chunk):
             continue
         h = float(b["height"])
         st = b.get("style") or {"wall": "concrete_grey", "window": "punched", "ground": "same", "awning": "none"}
+        key = building_key(b["poly"])
         wall_mat = f"Wall_{st['wall']}__{st['window']}"
         ground = st.get("ground", "same")
         g = min(GROUND_H, h) if ground in ("shop", "pilotis") else 0.0
+        cm.tint = (*facade_tint(key, st), 1.0)
         if g > 0:
+            if ground == "shop":
+                cm.tint = (0.0 if shop_shutter(key) else 1.0, 1.0, 1.0, 1.0)  # r=0 → 셔터 (GLB 내보내기가 alpha를 버려서 r을 씀)
             cm.walls(r, 0.0, g, "Shop_glass" if ground == "shop" else "Pilotis_dark")
+            cm.tint = (1.0, 1.0, 1.0, 1.0)
             if ground == "pilotis":
                 for x, y in r:  # 모서리 기둥
                     pillar(cm, x, y, g)
@@ -222,10 +239,20 @@ def build_chunk(chunk):
                 for a, c in front_edges(r, (fx, fy)):
                     awning(cm, a, c, g - 0.3, f"Awning_{st['awning']}")
         if h > g:
+            cm.tint = (*facade_tint(key, st), 1.0)
             cm.walls(r, g, h, wall_mat)
-        # 지붕 띠: 0.3m 난간 + 지붕면
-        cm.walls(r, h, h + 0.3, "Roof")
-        cm.flat(r, h + 0.3, "Roof")
+        # 지붕 띠: 0.3m 난간 + 지붕면 (건물마다 색 하나)
+        cm.tint = (1.0, 1.0, 1.0, 1.0)
+        roof = roof_tone(key)
+        cm.walls(r, h, h + 0.3, roof)
+        cm.flat(r, h + 0.3, roof)
+        # 옥상 물체: 계단실·물탱크·실외기·기계실 (상자, 외곽 안쪽만)
+        for it in roof_items(r, h, st, key):
+            z1 = h + 0.3 + it["h"]
+            sq = [(it["x0"], it["y0"]), (it["x1"], it["y0"]), (it["x1"], it["y1"]), (it["x0"], it["y1"])]
+            mat = {"stair": "Stair", "tank": "Tank", "mech": "Mech"}[it["kind"]]
+            cm.walls(sq, h + 0.3, z1, mat)
+            cm.flat(sq, z1, mat)
     name = f"Map_{chunk['id']:02d}"
     obj = cm.to_object(name)
     tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)

@@ -38,6 +38,7 @@ const CONTRAST := 1.05
 
 const Course = preload("res://scripts/course.gd")
 const Props = preload("res://scripts/props.gd")
+const Backdrop = preload("res://scripts/backdrop.gd")  # 지도 밖 원경 (source: "game")
 const MAP_DIR := "res://assets/models/map/"
 const MAP_VISIBILITY := 200.0
 
@@ -65,7 +66,7 @@ func _build_course_world() -> void:
 
 func _build_map() -> void:
 	# 지도 밖 먼 바닥 (안개 속으로 사라짐)
-	_plane(Vector2(2000, 2000), Vector3(0, -0.3, 0), _flat(Color(0.66, 0.66, 0.62)))
+	_plane(Vector2(2000, 2000), Vector3(0, -0.3, 0), _flat(Color(0.46, 0.46, 0.40)))
 	var paving := _paving_material()
 	paving.uv1_triplanar = true
 	paving.uv1_world_triplanar = true
@@ -82,8 +83,10 @@ func _build_map() -> void:
 	asphalt_red.uv1_world_triplanar = true
 	asphalt_red.uv1_scale = Vector3(0.25, 0.25, 0.25)
 	var stripe_yellow := _flat(Color(0.95, 0.75, 0.1))
+	# 빈터(Ground)·흙(Dirt)은 GLB 기본색이 밝아(0.74~0.76) 맑은 낮 빛에 눈밭처럼 날아간다 → 흙·풀 톤으로
 	var override := {"Paving": paving, "Asphalt": asphalt, "Fence": fence, "AsphaltRed": asphalt_red,
-		"StripeYellow": stripe_yellow}
+		"StripeYellow": stripe_yellow, "Ground": _flat(Color(0.47, 0.5, 0.34)), "Dirt": _flat(Color(0.45, 0.38, 0.28)),
+		"Grass": _flat(Color(0.36, 0.48, 0.25))}
 	var n := 0
 	for f in _map_files():
 		var scene := load(MAP_DIR + f) as PackedScene
@@ -101,9 +104,14 @@ func _build_map() -> void:
 					mi.set_surface_override_material(i, override[m.resource_name])
 				elif m and m.resource_name.begins_with("Wall_"):
 					mi.set_surface_override_material(i, _wall_material(m.resource_name))
+				elif m and (m.resource_name == "Shop_glass" or m.resource_name == "Pilotis_dark"):
+					mi.set_surface_override_material(i, _ground_material(m.resource_name))
 			_split_flat_surfaces(mi)  # 재질 교체 뒤에 (교체된 재질을 그대로 옮김)
+			_add_colliders(mi)  # 자유 이동용 (바닥 분리 뒤에)
 	var props := Props.place(self, Props.load_props(), ["lamp", "tree", "sign", "gate", "clock", "goal", "label", "road_mark", "street_sign"])
 	print("MAP: chunks=%d props=%d" % [n, props.size()])
+	# 지도 밖 원경: 지도 범위(코스 0~463, z -199~33)를 150m 넓힌 사각형 바깥에 놓는다
+	add_child(Backdrop.create(Rect2(-150.0, -349.0, 763.0, 532.0)))
 
 
 ## 바닥 판(도로·인도·잔디 등) 재질 이름. 이 표면들은 그림자를 드리우지 않게 따로 뗀다.
@@ -135,6 +143,44 @@ func _split_flat_surfaces(mi: MeshInstance3D) -> void:
 	mi.add_child(fmi)
 
 
+const LAYER_GROUND := 32     # bit value of layer 6: 바닥 높이 재기용
+const COLLIDE_BELOW := 4.0  # 아래 끝이 이 높이보다 낮은 세로 면만 벽으로 (옥상 물건은 빼고)
+
+
+## 자유 이동용 충돌: 건물·담장의 세로 면은 벽(layer 3), "Flat" 바닥 판은 높이 재기용(layer 6)
+static func _add_colliders(mi: MeshInstance3D) -> void:
+	var faces := mi.mesh.get_faces()
+	var walls := PackedVector3Array()
+	for i in range(0, faces.size(), 3):
+		var a := faces[i]
+		var b := faces[i + 1]
+		var c := faces[i + 2]
+		if minf(a.y, minf(b.y, c.y)) >= COLLIDE_BELOW:
+			continue
+		var n := (b - a).cross(c - a)
+		if absf(n.y) < 0.3 * n.length():
+			walls.append_array([a, b, c])
+	_static_faces(mi, walls, LAYER_WALL)
+	var flat := mi.get_node_or_null("Flat") as MeshInstance3D
+	if flat:
+		_static_faces(flat, flat.mesh.get_faces(), LAYER_GROUND)
+
+
+static func _static_faces(parent: Node3D, faces: PackedVector3Array, layer: int) -> void:
+	if faces.is_empty():
+		return
+	var concave := ConcavePolygonShape3D.new()
+	concave.backface_collision = true
+	concave.set_faces(faces)
+	var shape := CollisionShape3D.new()
+	shape.shape = concave
+	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
+	body.add_child(shape)
+	parent.add_child(body)
+
+
 func _map_files() -> Array:
 	var out: Array = []
 	# 내보낸 게임에선 .glb 대신 .import/.remap만 남으므로 ResourceLoader 목록을 쓴다
@@ -158,11 +204,40 @@ func _build_straight() -> void:
 
 # ---------- 환경 ----------
 
+## 하늘: 색 그라데이션 + 구름(잡음 텍스처를 하늘 높이의 평면에 비춘 것). TIME을 쓰지 않아 매 프레임 다시 그리는 비용이 없다.
+const SKY_SHADER := """
+shader_type sky;
+uniform vec3 top_color : source_color = vec3(0.36, 0.58, 0.88);
+uniform vec3 horizon_color : source_color = vec3(0.78, 0.86, 0.94);
+uniform sampler2D clouds : repeat_enable, filter_linear_mipmap;
+void sky() {
+	float h = max(EYEDIR.y, 0.0);
+	vec3 col = mix(horizon_color, top_color, pow(smoothstep(0.0, 0.55, h), 0.7));
+	vec2 uv = EYEDIR.xz / (h + 0.18) * 0.16;
+	float n = textureLod(clouds, uv, 0.0).r * 0.7 + textureLod(clouds, uv * 2.7 + vec2(0.3, 0.1), 0.0).r * 0.3;
+	float c = smoothstep(0.5, 0.72, n) * smoothstep(0.03, 0.22, h);  // 지평선 가까이는 안개 색으로
+	vec3 cloud = mix(vec3(0.86, 0.9, 0.95), vec3(1.0, 0.99, 0.97), smoothstep(0.55, 0.8, n));
+	COLOR = mix(col, cloud, c * 0.85);
+}
+"""
+
+
 func _build_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.45, 0.68, 0.95)
-	sky_mat.sky_horizon_color = Color(0.85, 0.92, 1.0)
-	sky_mat.ground_horizon_color = Color(0.85, 0.92, 1.0)
+	# 맑은 가을 아침: 위는 진한 하늘색, 지평선은 안개·원경과 같은 옅은 색 + 움직이지 않는 구름
+	var sky_shader := Shader.new()
+	sky_shader.code = SKY_SHADER
+	var cloud_noise := FastNoiseLite.new()
+	cloud_noise.seed = 20261229
+	cloud_noise.frequency = 0.012
+	cloud_noise.fractal_octaves = 5
+	var cloud_tex := NoiseTexture2D.new()
+	cloud_tex.noise = cloud_noise
+	cloud_tex.seamless = true
+	cloud_tex.width = 512
+	cloud_tex.height = 512
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = sky_shader
+	sky_mat.set_shader_parameter("clouds", cloud_tex)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	var env := Environment.new()
@@ -173,9 +248,10 @@ func _build_environment() -> void:
 	env.ambient_light_color = AMBIENT_COLOR
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.85, 0.92, 1.0)
+	env.fog_light_color = Color(0.78, 0.86, 0.94)
 	# 사진처럼 맑은 낮, 색이 또렷하게: 안개 옅게, 하늘 주변광 낮추고 채도·대비 조금 올림
 	env.fog_density = FOG_DENSITY
+	env.fog_sky_affect = 0.0  # 안개가 하늘 전체를 덮으면 구름이 안 보인다. 지평선은 셰이더에서 안개 색으로 맞춤
 	env.ambient_light_energy = AMBIENT_ENERGY
 	env.adjustment_enabled = true
 	env.adjustment_saturation = SATURATION
@@ -465,7 +541,7 @@ void fragment() {
 	vec2 t = normalize(vec2(-wnrm.z, wnrm.x) + vec2(1e-5));
 	float u = dot(wpos.xz, t);
 	float v = wpos.y;
-	vec3 col = wall_color;
+	vec3 col = wall_color * COLOR.rgb;  // COLOR: 건물별 색 곱(build_map.py 정점 색)
 	// 벽돌 줄눈 (0.25m 줄, 0.5m 벽돌, 줄마다 반 칸 어긋남)
 	if (brick > 0.5) {
 		float row = v / 0.25;
@@ -504,11 +580,89 @@ void fragment() {
 	trim = mix(trim, 0.1, far_w);
 	col = mix(col, trim_color, trim * (mode == 2 ? 0.3 : 0.8));
 	col = mix(col, glass_color, win);
+	// 층 구분선: 층 경계마다 얇은 띠(멀면 생략)
+	float fyl = v / floor_h;
+	float dl = abs(fract(fyl + 0.5) - 0.5);
+	float fwl = max(fwidth(fyl), 1e-4);
+	float ledge = (1.0 - smoothstep(0.02 - fwl, 0.02 + fwl, dl)) * (1.0 - far_w);
+	col = mix(col, trim_color * 0.85, ledge * 0.6);
 	ALBEDO = col;
 	ROUGHNESS = mix(0.85, 0.25, win);
 	METALLIC = mix(0.0, 0.3, win);
 }
 """
+
+
+## 상가 1층(Shop_glass)·필로티·현관(Pilotis_dark) 셰이더. 1층 높이 0~3m, 폭 방향 u는 벽을 따라 잰 거리.
+## 상가: 진열창 칸(1.6m, 기둥) + 석재 턱 + 위 간판 띠, COLOR.r < 0.5면 셔터(가로 살).
+## 필로티: 어두운 주차 입구 + 6m마다 현관문 한 짝. 멀면 평균색.
+const GROUND_SHADER := """
+shader_type spatial;
+uniform int kind = 0;   // 0 상가, 1 필로티
+varying vec3 wpos;
+varying vec3 wnrm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+void fragment() {
+	vec2 t = normalize(vec2(-wnrm.z, wnrm.x) + vec2(1e-5));
+	float u = dot(wpos.xz, t);
+	float v = wpos.y;
+	float ev = fwidth(v) + 1e-4;
+	float eu = fwidth(u) + 1e-4;
+	vec3 col;
+	float far = smoothstep(0.1, 0.35, max(eu, ev));
+	if (kind == 0) {
+		float pu = u / 1.6;
+		float dm = abs(fract(pu + 0.5) - 0.5);          // 0 = 기둥 자리
+		float fwm = max(fwidth(pu), 1e-4);
+		float mull = 1.0 - smoothstep(0.05 - fwm, 0.05 + fwm, dm);
+		float gv = smoothstep(0.6 - ev, 0.6 + ev, v) * (1.0 - smoothstep(2.2 - ev, 2.2 + ev, v));
+		float outer = smoothstep(0.5 - ev, 0.5 + ev, v) * (1.0 - smoothstep(2.35 - ev, 2.35 + ev, v));
+		float glass = gv * (1.0 - mull);
+		col = vec3(0.5, 0.48, 0.45);                     // 벽·기둥 석재
+		col = mix(col, vec3(0.3, 0.3, 0.32), 1.0 - smoothstep(0.5 - ev, 0.5 + ev, v));  // 턱
+		col = mix(col, vec3(0.9, 0.87, 0.82), outer * (1.0 - glass) * (1.0 - far));   // 프레임·간판 띠
+		if (COLOR.r < 0.5) {  // 셔터: 가로 살
+			float rib = step(0.5, fract(v / 0.1));
+			vec3 sh = mix(vec3(0.48, 0.5, 0.52), vec3(0.62, 0.64, 0.66), rib);
+			col = mix(col, sh, gv * (1.0 - far));
+		} else {
+			col = mix(col, vec3(0.2, 0.28, 0.32), glass * (1.0 - far));
+		}
+		col = mix(col, vec3(0.4, 0.4, 0.4), far * 0.6);
+		ALBEDO = col;
+		ROUGHNESS = mix(0.9, 0.3, glass * (1.0 - float(COLOR.r < 0.5)));
+		METALLIC = 0.0;
+	} else {
+		float du = abs(mod(u, 6.0) - 2.65);
+		float fwd = max(eu, 1e-4);
+		float door = (1.0 - smoothstep(0.45 - fwd, 0.45 + fwd, du)) * (1.0 - smoothstep(2.2 - ev, 2.2 + ev, v));
+		col = vec3(0.16, 0.16, 0.17);                    // 주차 입구 (어두움)
+		col = mix(col, vec3(0.42, 0.34, 0.27), door * (1.0 - far));  // 현관문
+		col = mix(col, vec3(0.35, 0.35, 0.36), far * 0.5);
+		ALBEDO = col;
+		ROUGHNESS = 0.9;
+		METALLIC = 0.0;
+	}
+}
+"""
+var _ground_cache := {}
+var _ground_shader: Shader
+
+
+func _ground_material(mat_name: String) -> ShaderMaterial:
+	if _ground_cache.has(mat_name):
+		return _ground_cache[mat_name]
+	if _ground_shader == null:
+		_ground_shader = Shader.new()
+		_ground_shader.code = GROUND_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = _ground_shader
+	m.set_shader_parameter("kind", 0 if mat_name == "Shop_glass" else 1)
+	_ground_cache[mat_name] = m
+	return m
 
 
 func _fence_material() -> ShaderMaterial:
@@ -524,10 +678,10 @@ func _paving_material() -> StandardMaterial3D:
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
 	# 회색 보도블록 (사용자 거리뷰 사진)
-	var base := Color(0.74, 0.74, 0.72)
+	var base := Color(0.64, 0.64, 0.62)  # 너무 하얗지 않게(맑은 낮 빛에서 날아가지 않도록)
 	# 0.5m 반복 무늬는 빨리 걸으면(웹 30fps·8m/s면 한 프레임에 0.27m) 무늬가 튀어 보도가 깜빡인다(시간 앨리어싱).
 	# 바둑판 색 차이를 없애고 줄눈 대비도 낮춘다 (docs/superpowers/specs/2026-12-14-school-front-flicker-design.md)
-	var grout := Color(0.69, 0.69, 0.67)
+	var grout := Color(0.6, 0.6, 0.58)
 	for y in size:
 		for x in size:
 			var c := base

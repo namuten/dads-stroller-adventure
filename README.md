@@ -19,10 +19,10 @@ godot --editor --path stroller_game
 
 | 키 | 터치 (휴대폰·태블릿) | 동작 |
 |---|---|---|
-| A / ← | 왼쪽 아래 왼쪽 화살표 버튼 | 왼쪽 레인 |
-| D / → | 왼쪽 아래 오른쪽 화살표 버튼 | 오른쪽 레인 (차도에 들어가도 되지만 차와 부딪히면 실패) |
-| W / ↑ | 오른쪽 아래 위쪽 화살표 버튼 (누르고 있는 동안) | 속도 증가 (누르고 있는 동안) |
-| S / ↓ | 오른쪽 아래 아래쪽 화살표 버튼 (누르고 있는 동안) | 속도 감소 — 누르고 있으면 멈춤 (빨간불이면 멈추고 초록불에 건너기) |
+| A / ← | 왼쪽 아래 왼쪽 화살표 버튼 | 왼쪽으로 방향 돌리기 |
+| D / → | 왼쪽 아래 오른쪽 화살표 버튼 | 오른쪽으로 방향 돌리기 |
+| W / ↑ | 오른쪽 아래 위쪽 화살표 버튼 (누르고 있는 동안) | 앞으로 걷기 (누르고 있는 동안, 놓으면 멈춤) |
+| S / ↓ | 오른쪽 아래 아래쪽 화살표 버튼 (누르고 있는 동안) | 뒤로 걷기 (누르고 있는 동안) |
 | C | 왼쪽 위 카메라 버튼 | 메인 화면 시점 바꾸기 (기본 → 탑뷰 → 근접 → 측면) |
 | ESC | 왼쪽 위 일시정지 버튼 | 일시정지 (계속은 패널의 "계속하기") |
 | R | 패널의 "다시 하기" | 실패·도착 후 다시 하기 |
@@ -34,7 +34,8 @@ godot --editor --path stroller_game
 
 ## 규칙
 
-- 실제 길 모양을 따라 걷는다(직선 아님). 장애물은 학교 앞 은행나무 길에만 있다.
+- **자유 이동**(2026-12-29): 자동으로 전진하지 않는다. 등원길에서 85m 안을 마음대로 돌아다니다가 다솔어린이집 문 앞에 닿으면 성공. 건물·담장·나무·가로등·신호등·도로명판·교문 기둥은 통과하지 못한다(교문 가운데로는 드나들 수 있음). 점수는 등원길을 따라 가장 멀리 간 거리 기준.
+- 예전 자동 전진·레인 방식은 자동 테스트용으로만 남아 있다(`--rail`, `--autopilot`). 장애물은 학교 앞 은행나무 길에만 있다.
 - 차도에 들어가도 되지만 차와 부딪히면 실패. 골목은 인도가 없어 차가 가운데로 지나간다.
 - 신호 있는 횡단보도 3곳: 빨간불 8초 / 초록불 6초. 빨간불엔 차가 지나가고, 초록불엔 차가 정지선에서 멈춘다.
 - 오른쪽 아래 지도: 등원길(지나온 길 진하게, 은행나무 구간 노랑), 횡단보도 신호 색, 현재 위치 화살표.
@@ -49,6 +50,7 @@ godot --editor --path stroller_game
 cd stroller_game
 # 단위 테스트
 godot --headless --path . -s tests/test_lane_logic.gd        # → ALL PASS
+godot --headless --path . --fixed-fps 60 -s tests/test_free_move.gd   # → ALL PASS (자유 이동·건물 충돌·지도 끝·도착)
 godot --headless --path . -s tests/test_obstacle_plan.gd     # → ALL PASS (50개 시드 회피 가능성)
 godot --headless --path . -s tests/test_course.gd            # → ALL PASS (경로 모델·직선 대체)
 godot --headless --path . -s tests/test_minimap.gd           # → ALL PASS (미니맵 좌표 맞춤)
@@ -60,8 +62,8 @@ tools/gis/.venv/bin/python -m pytest tools/gis/tests -q      # → 지도 데이
 godot --headless --path . -- --autostart --autopilot --quit-at=120           # 지도: 신호 지키며 완주 → FINISHED
 godot --headless --path . -- --no-map --autostart --autopilot --speed=14 --quit-at=50   # 직선: → FINISHED
 godot --headless --path . -- --no-map --autostart --auto-right-at=0.5,1.0,1.5 --quit-at=25   # 차선 위 → FAILED reason=car
-godot --headless --path . -- --autostart --speed=14 --quit-at=40              # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물에 걸림 → FAILED reason=safety (t≈27)
-godot --headless --path . -- --autostart --hold=speed_down:18.4-23.4,speed_up:23.5-25 --quit-at=28   # 멈췄다 초록불 → CROSS: 2 passed
+godot --headless --path . -- --rail --autostart --speed=14 --quit-at=40              # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물에 걸림 → FAILED reason=safety (t≈27)
+godot --headless --path . -- --rail --autostart --hold=speed_down:18.4-23.4,speed_up:23.5-25 --quit-at=28   # 멈췄다 초록불 → CROSS: 2 passed
 godot --headless --path . -- --touch-ui --autostart --autopilot --quit-at=120   # 터치 모드로 완주 → TOUCH: on, FINISHED
 
 # 스크린샷 (창 모드에서만)
@@ -140,7 +142,7 @@ tools/import_bgm.sh           # 배경음악 assets/sounds/bgm_src/ 원본 → a
 scenes/main.tscn            루트 씬 (World / Player / Camera / HUD)
 scripts/main.gd             게임 상태(진행·일시정지·실패·도착), HUD, 디버그 인자
 scripts/world.gd            코스 생성: 건물벽 | 인도 | 연석 | 차도, 차도 충돌 영역(RoadZone)
-scripts/player.gd           레인 이동, 전진, 속도 조절
+scripts/player.gd           자유 이동(기본)·충돌·도착, 자동 테스트용 레인 이동(--rail)
 scripts/lane_logic.gd       레인/속도 계산 순수 함수
 scripts/placeholder_model.gd  아빠·유모차·딸 모델 (GLB 우선, 없으면 기본 도형) + 애니메이션 속도
 scripts/camera_follow.gd    추적 카메라 (C 키 시점 프리셋, 보조 카메라 공용)
