@@ -53,7 +53,7 @@ func setup(p_course, p_player: Node3D, p_crosswalks: Array) -> void:
 	for q in _route:
 		_min = _min.min(q)
 		_max = _max.max(q)
-	var pad := Vector2(25, 25)
+	var pad := Vector2(60, 60) if player and player.get("roam") else Vector2(25, 25)
 	_min -= pad
 	_max += pad
 
@@ -97,8 +97,9 @@ func _draw() -> void:
 	for sec in course.sections_of("ginkgo"):
 		draw_polyline(_part(t, sec.from, sec.to), GINKGO, 4.0, true)
 	var ps: float = player.s if player else 0.0
-	if ps > 0.5:
-		draw_polyline(_part(t, 0.0, ps), WALKED, 4.0, true)
+	var walked: float = player.best_s if player and player.get("roam") else ps
+	if walked > 0.5:
+		draw_polyline(_part(t, 0.0, walked), WALKED, 4.0, true)
 	for cw in crosswalks:
 		var p: Vector3 = course.position_at((cw.section.from + cw.section.to) / 2.0)
 		var col := Color(0.5, 0.5, 0.5)
@@ -114,9 +115,9 @@ func _draw() -> void:
 	_label(t * Vector2(goal.x, goal.z) + Vector2(0, -12), "다솔어린이집", 14, Color(0.85, 0.35, 0.1))
 	# 현재 위치: 진행 방향 화살표
 	if player:
-		var pp: Vector3 = course.position_at(ps, player.lateral)
-		var f: Vector3 = course.forward_at(ps)
-		var c := t * Vector2(pp.x, pp.z)
+		var pp: Vector3 = player.global_position
+		var f: Vector3 = -player.global_transform.basis.z
+		var c := (t * Vector2(pp.x, pp.z)).clamp(Vector2(10, 10), size - Vector2(10, 10))
 		var d := Vector2(f.x, f.z).normalized()
 		var n := Vector2(-d.y, d.x)
 		draw_circle(c, 9.0, Color(1, 1, 1))

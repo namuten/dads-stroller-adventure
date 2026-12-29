@@ -121,10 +121,10 @@ func show_rotate_hint(v: bool) -> void:
 
 func show_start() -> void:
 	_last_show = show_start
-	var controls := "왼쪽 버튼 레인 이동 / 오른쪽 버튼 속도\n아래 버튼을 누르고 있으면 멈춰요" if touch_mode \
-		else "A/D 레인 이동 / W/S 속도\nC 시점 바꾸기 / ESC 일시정지"
+	var controls := "왼쪽 버튼 방향 돌리기 / 오른쪽 버튼 앞뒤로 걷기\n버튼을 놓으면 멈춰요" if touch_mode \
+		else "W/S 앞뒤로 걷기 / A/D 방향 돌리기\nC 시점 바꾸기 / ESC 일시정지"
 	_show("start", "아빠의 등원 작전",
-		"딸을 유모차에 태우고 다솔어린이집까지!\n\n은행 열매와 장애물은 피하고\n차와 부딪히면 안 돼요\n횡단보도는 초록불에 건너요\n\n" + controls,
+		"딸을 유모차에 태우고 다솔어린이집까지!\n동네를 자유롭게 돌아다녀도 돼요\n\n은행 열매와 장애물은 피하고\n차와 부딪히면 안 돼요\n횡단보도는 초록불에 건너요\n\n" + controls,
 		"시작하기", "버튼을 눌러요" if touch_mode else "Enter / Space")
 
 

@@ -1,6 +1,7 @@
 extends CharacterBody3D
-## 아빠 + 유모차. 길(course)을 따라 s만큼 전진하고, 단면의 레인(0~2 인도, 3 차도 쪽) 사이를 옮겨 다닌다.
-## S를 누르고 있으면 어디서든 멈출 수 있다.
+## 아빠 + 유모차. 기본은 자유 이동(roam): W/S 앞뒤, A/D 방향 돌리기, 키를 놓으면 멈춘다. 벽(layer 3)은 못 지나간다.
+## s·lateral은 가장 가까운 길 위치로 계속 계산해 차·신호·미니맵·점수가 그대로 쓴다.
+## roam = false(--rail·--autopilot)면 예전처럼 길을 따라 자동 전진하고 레인을 옮긴다 (자동 테스트용).
 
 signal reached_end
 ## 차와 부딪힘 (무적과 상관없이 즉시 실패)
@@ -32,6 +33,21 @@ var lateral := 0.0
 var allow_stop := false
 ## 자동 조종이 더하는 가속 (m/s²)
 var extra_accel := 0.0
+## 자유 이동
+var roam := true
+var heading := 0.0  # 바라보는 방향(Y 회전)
+var best_s := 0.0   # 등원길에서 가장 멀리 간 거리 (점수용)
+const WALK_SPEED := 8.0
+const BACK_SPEED := 3.0
+const WALK_ACCEL := 14.0
+const TURN_RATE := 2.3         # rad/s
+const ROAM_LIMIT := 85.0       # 길에서 이만큼까지만 (지도 데이터가 길 주변 100m)
+const ARRIVE_DIST := 4.5       # 어린이집 문 앞 이 거리 안이면 도착
+const ON_ROUTE := 12.0         # 등원길 위(인도·차도)로 보는 옆 거리
+const LAYER_GROUND := 32       # 바닥 높이 재기용 (world.gd _add_colliders)
+const LAYER_POLE := 64         # 나무·가로등 (props.gd add_pole)
+var _turn := 0.0
+var _full_search := 0
 var _lateral_v := 0.0
 var _ground := 0.0
 var _car_hit := false
@@ -48,6 +64,7 @@ var _shake_t := 0.0
 
 func _ready() -> void:
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	collision_mask |= LAYER_POLE
 	place()
 
 
@@ -57,6 +74,15 @@ func place() -> void:
 	lateral = course.lane_offset_at(s, lane)
 	_ground = course.ground_y(s, lateral)
 	_apply_transform()
+	heading = global_rotation.y
+	best_s = s
+	if roam:
+		speed = 0.0
+
+
+## 등원길 근처에 있는가 (자유 이동으로 다른 골목에 있으면 false → 신호 안내·경적을 끈다)
+func on_route() -> bool:
+	return absf(lateral) <= ON_ROUTE
 
 
 ## dir: +1 = 화면 오른쪽, -1 = 왼쪽
@@ -103,6 +129,9 @@ func distance_travelled() -> float:
 
 func _physics_process(delta: float) -> void:
 	if not active:
+		return
+	if roam:
+		_free_move(delta)
 		return
 
 	if Input.is_action_just_pressed("move_left"):
@@ -161,6 +190,64 @@ func _physics_process(delta: float) -> void:
 	if distance_travelled() >= course_length:
 		stop()
 		reached_end.emit()
+
+
+func _free_move(delta: float) -> void:
+	var turn := Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
+	_turn = lerpf(_turn, turn, minf(1.0, 12.0 * delta))
+	heading = wrapf(heading + _turn * TURN_RATE * delta, -PI, PI)
+	var target := 0.0
+	if Input.is_action_pressed("speed_up"):
+		target += WALK_SPEED
+	if Input.is_action_pressed("speed_down"):
+		target -= BACK_SPEED
+	speed = move_toward(speed, target, WALK_ACCEL * delta)
+
+	var b := Basis(Vector3.UP, heading)
+	var from := global_position
+	global_transform = Transform3D(b, from)
+	velocity = -b.z * speed
+	move_and_slide()
+	# 벽에 막히면 걷는 속도도 줄인다 (제자리 달리기 방지)
+	if get_slide_collision_count() > 0:
+		speed = clampf(get_real_velocity().dot(-b.z), -BACK_SPEED, WALK_SPEED)
+	var p := global_position
+
+	# 길 위 위치: 평소엔 주변만, 0.5초마다 전체에서 다시 찾는다
+	_full_search -= 1
+	var r: Vector2 = course.project(p) if _full_search <= 0 else course.project(p, s)
+	if _full_search <= 0:
+		_full_search = 30
+	var center: Vector3 = course.position_at(r.x)
+	var dist := Vector2(p.x - center.x, p.z - center.z).length()
+	if dist > ROAM_LIMIT:
+		# 지도 끝: 더 멀어지는 쪽으로는 못 간다
+		var pull := center + (p - center) * (ROAM_LIMIT / dist)
+		p = Vector3(pull.x, p.y, pull.z)
+	s = r.x
+	lateral = r.y
+	best_s = maxf(best_s, s)
+	_ground = lerpf(_ground, _ground_height(p), minf(1.0, 12.0 * delta))
+	global_position = Vector3(p.x, _ground, p.z)
+
+	model.rotation.z = lerpf(model.rotation.z, _turn * clampf(speed / WALK_SPEED, 0.0, 1.0) * 0.12, minf(1.0, 10.0 * delta))
+	model.position.y = absf(sin(Time.get_ticks_msec() * 0.001 * 9.0)) * 0.04 * clampf(absf(speed) / WALK_SPEED, 0.0, 1.0)
+	_update_hit_effect(delta)
+	model.set_move_speed(absf(speed))
+
+	var goal: Vector3 = course.position_at(course.length)
+	if Vector2(p.x - goal.x, p.z - goal.z).length() <= ARRIVE_DIST:
+		s = course.length
+		best_s = s
+		stop()
+		reached_end.emit()
+
+
+## 발밑 바닥 높이 (인도·잔디·차도). 바닥 충돌체가 없으면 길 단면 값
+func _ground_height(p: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 2.0, p.z), Vector3(p.x, -1.0, p.z), LAYER_GROUND)
+	var hit_info := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit_info.position.y if not hit_info.is_empty() else course.ground_y(s, lateral)
 
 
 func _apply_transform() -> void:

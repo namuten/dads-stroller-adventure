@@ -93,7 +93,7 @@ func _physics_process(delta: float) -> void:
 			w.rotate_object_local(Vector3.UP, -car["speed"] * delta / WHEEL_R)
 		# 같은 방향 차가 뒤에서 가까이 오면 경적 한 번
 		var behind: float = ps - car["s"]
-		if car["dir"] > 0 and behind > 0.0 and behind < HONK_DIST and not car["honked"]:
+		if car["dir"] > 0 and behind > 0.0 and behind < HONK_DIST and not car["honked"] and _player.on_route():
 			car["honked"] = true
 			honk.emit()
 		if car["s"] > ps + AHEAD + 40.0 or car["s"] < ps - BEHIND:

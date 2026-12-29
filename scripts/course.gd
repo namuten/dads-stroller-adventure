@@ -105,6 +105,28 @@ func position_at(s: float, offset := 0.0) -> Vector3:
 	return Vector3(p.x, 0.0, p.y)
 
 
+## 월드 좌표 p에서 가장 가까운 길 위의 점 → Vector2(s, 오른쪽으로 벗어난 거리). 자유 이동용.
+## near_s를 주면 그 앞뒤 window(m)만 찾는다(매 프레임용).
+func project(p: Vector3, near_s := -1.0, window := 40.0) -> Vector2:
+	var q := Vector2(p.x, p.z)
+	var from := 0
+	var to := _pts.size() - 1
+	if near_s >= 0.0:
+		from = int(_locate(near_s - window).x)
+		to = int(_locate(near_s + window).x) + 1
+	var best := INF
+	var best_s := 0.0
+	for i in range(from, to):
+		var ab := _pts[i + 1] - _pts[i]
+		var l2 := ab.length_squared()
+		var t := clampf((q - _pts[i]).dot(ab) / l2, 0.0, 1.0) if l2 > 0.0 else 0.0
+		var d := q.distance_squared_to(_pts[i] + ab * t)
+		if d < best:
+			best = d
+			best_s = lerpf(_cum[i], _cum[i + 1], t)
+	return Vector2(best_s, (p - position_at(best_s)).dot(right_at(best_s)))
+
+
 func forward_at(s: float) -> Vector3:
 	var f := _fwd2(s)
 	return Vector3(f.x, 0.0, f.y)

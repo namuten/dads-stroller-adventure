@@ -30,6 +30,14 @@ Godot 4.7 Low Poly 러너 게임. 아빠가 유모차를 밀고 **실제 등원�
 | **터치 조작 (2026-12-14)** | 휴대폰·태블릿 브라우저(가로)에서 화면 버튼으로 플레이. 터치 모드 = 웹에서 `matchMedia("(pointer: coarse)")` 또는 첫 터치(`--touch-ui`로 강제). 터치 모드에서만 화면 늘이기(런타임 `canvas_items`+`expand`, 1280×720)·라벨 이동·글자 키움·터치 문구 — **PC 화면은 그대로**(HUD 픽셀 비교 차이 0). 세로로 들면 "가로로 돌려 주세요" + 일시정지. 웹 export `for_mobile=true`(ETC2/ASTC, `project.godot` `import_etc2_astc=true` 필요) → pck 7,721,936 → 7,732,576바이트(+10,640), wasm 39,514,754 그대로(브랜치에서 측정용 export 후 web/은 되돌림 — master 합친 뒤 한 번 빌드). `html/head_include`로 길게 누르기 메뉴·글자 선택 막음(확대 금지·`touch-action:none`은 기본 셸에 이미 있음). 주의: `JavaScriptBridge.eval`은 JS true를 int 1로 돌려줌(`touch_logic.gd` `js_bool`). 설계 `docs/superpowers/specs/2026-12-14-touch-controls-design.md`. **실제 기기 확인 필요**: iPhone 사파리·Android 크롬·아이패드 — 텍스처, 확대 안 됨, 두 손가락, 소리, FPS(특히 s≈145 첫 신호 대기 지점) |
 | 테스트 | Godot 6개(`tests/test_audio.gd`, `tests/test_touch_logic.gd` 추가)·pytest 103개 모두 통과 |
 
+## 2-0. 2026-12-29 배경 고도화 1차 + 자유 이동 (배포 포함)
+
+- **자유 이동(사용자 요청):** 자동 전진을 없애고 W/S 앞뒤, A/D 방향 돌리기. 목표(어린이집 도착)·차 충돌 실패·장애물·점수는 유지(사용자 결정). `player.gd` `roam`이 기본 true, `--rail`·`--autopilot`이면 예전 레인 방식(자동 테스트용). `s`·`lateral`은 `course.project()`로 계속 계산해 차·신호·미니맵이 그대로 쓴다. 길에서 85m까지.
+- **충돌:** `world.gd` `_add_colliders`가 지도 청크의 세로 면(아래 끝 4m 미만)으로 벽(layer 3), "Flat" 바닥으로 높이 재기용(layer 6)을 만든다. 나무·가로등·신호등·도로명판·교문 기둥은 `props.gd` `add_pole`(layer 7, 카메라는 안 가림). 가게 간판은 벽 위에 붙어 있어 없음.
+- **건물:** 옥상 물체·지붕 색·외벽 색 차이·상가 진열창/셔터. GLB 정점 색 alpha는 내보내기에서 255로 바뀌므로 구분값으로 쓰지 말 것(셔터는 r=0).
+- **하늘·땅·원경:** 하얗게 날아가던 빈터 색을 재질 교체로 해결, `scripts/backdrop.gd`가 지도 밖 언덕·아파트·주택가(`source: "game"`).
+- 3dmap.kr은 GLB 저장이 막혀 있어 쓰지 않았다. 설계 `docs/superpowers/specs/2026-12-29-background-upgrade-design.md`. 지형 경사는 안 함.
+
 ## 2-1. 다음 작업: 배경을 더 현실감 있게
 
 사용자 요청(2026-12-11): **배경만 좀 더 현실감 있게.** 게임 규칙·UI·코스는 그대로 두고 지도 모습만 손본다.
@@ -99,8 +107,8 @@ for t in test_lane_logic test_obstacle_plan test_course test_minimap test_audio 
 tools/gis/.venv/bin/python -m pytest tools/gis/tests -q        # 46 passed
 # 시나리오 (로그의 STATE 줄)
 godot --headless --path . -- --autostart --autopilot --quit-at=120     # → FINISHED
-godot --headless --path . -- --autostart --speed=14 --quit-at=40      # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물 → FAILED reason=safety (t≈27)
-godot --headless --path . -- --autostart --start-s=205 --quit-at=40   # 은행나무 구간 장애물 → FAILED reason=safety
+godot --headless --path . -- --rail --autostart --speed=14 --quit-at=40      # 빨간불 횡단보도는 차 없이 통과, 은행나무 길 장애물 → FAILED reason=safety (t≈27)
+godot --headless --path . -- --rail --autostart --start-s=205 --quit-at=40   # 은행나무 구간 장애물 → FAILED reason=safety
 # 지도 다시 만들기 (README "지도 데이터 다시 만들기" 참고)
 tools/gis/.venv/bin/python tools/gis/extract_buildings.py data/buildings_kr/raw/AL_D010_11_20261209.zip   # 원본은 공공데이터포털 "전국GIS건물통합정보" 서울
 tools/gis/.venv/bin/python tools/gis/build_course.py && tools/gis/.venv/bin/python tools/gis/mesh_input.py

@@ -35,6 +35,9 @@ func _place_on_course() -> void:
 	var f: Vector3 = course.forward_at(course.length)
 	position = course.position_at(course.length)
 	rotation.y = atan2(-f.x, -f.z)
+	# 자유 이동: 건물을 뚫고 지나가지 못하게
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		World._add_colliders(mi)
 
 
 func celebrate() -> void:

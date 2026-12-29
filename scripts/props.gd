@@ -21,6 +21,36 @@ static func load_props(path := "res://data/props.json") -> Array:
 	return data if typeof(data) == TYPE_ARRAY else []
 
 
+const LAYER_POLE := 64  # bit value of layer 7: 나무·가로등 기둥 (벽 layer와 달라 카메라는 가리지 않는다)
+const POLE_RADIUS := {"lamp": 0.12, "tree": 0.2, "signal": 0.12, "street_sign": 0.12, "sign": 0.12, "gate": 0.38}
+
+
+## 자유 이동용: 기둥(나무 줄기·가로등·신호등·도로명판·교문 기둥)을 못 지나가게 하는 원기둥 충돌체
+static func add_pole(parent: Node3D, pos: Vector3, radius: float) -> void:
+	var cyl := CylinderShape3D.new()
+	cyl.radius = radius
+	cyl.height = 3.0
+	var shape := CollisionShape3D.new()
+	shape.shape = cyl
+	shape.position.y = 1.5
+	var body := StaticBody3D.new()
+	body.collision_layer = LAYER_POLE
+	body.collision_mask = 0
+	body.position = pos
+	body.add_child(shape)
+	parent.add_child(body)
+
+
+## 소품 안에서 기둥이 서 있는 x 위치들. 교문은 양쪽 기둥(가운데로는 드나들 수 있음), 벽에 붙은 간판은 기둥이 없다
+static func _pole_offsets(p: Dictionary) -> Array:
+	if not POLE_RADIUS.has(p.kind) or (p.kind == "sign" and not p.get("pole", false)):
+		return []
+	if p.kind == "gate":
+		var half: float = p.get("w", 6.0) / 2.0
+		return [-half, half]
+	return [0.0]
+
+
 static func place(parent: Node3D, props: Array, kinds: Array) -> Array:
 	var placed: Array = []
 	for p in props:
@@ -49,6 +79,8 @@ static func place(parent: Node3D, props: Array, kinds: Array) -> Array:
 		node.position = Vector3(p.x, 0.0, p.z)
 		node.rotation.y = p.yaw
 		parent.add_child(node)
+		for x in _pole_offsets(p):
+			add_pole(parent, node.transform * Vector3(x, 0, 0), POLE_RADIUS[p.kind])
 		placed.append(node)
 	return placed
 
